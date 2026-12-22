@@ -1,0 +1,37 @@
+{
+  "name": "abap-mutation",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mutation testing for ABAP Unit, off-stack",
+  "license": "MIT",
+  "author": "George Drakos",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greltel/abap-mutation-testing.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "abap-mutation": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --project tsconfig.build.json",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run build && npm test"
+  },
+  "dependencies": {
+    "@abaplint/core": "2.120.149",
+    "@abaplint/transpiler": "2.15.6"
+  },
+  "devDependencies": {
+    "@abaplint/runtime": "2.15.6",
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}
