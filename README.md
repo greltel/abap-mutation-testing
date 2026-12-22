@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: greltel/abap-mutation-testing@main
+      - uses: greltel/abap-mutation-testing@v1
 ```
 
 That is all. It reads the `abap_transpile.json` you already have.
@@ -77,7 +77,7 @@ All of them are optional.
 | `config` | Configuration of `abap_transpile` | `abap_transpile.json` |
 
 ```yaml
-      - uses: greltel/abap-mutation-testing@main
+      - uses: greltel/abap-mutation-testing@v1
         with:
           threshold: 80
 ```
