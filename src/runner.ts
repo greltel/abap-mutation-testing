@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import type { GeneratedFile } from "./transpile.ts";
 
@@ -9,6 +10,9 @@ export interface TestRun {
   output: string;
   milliseconds: number;
 }
+
+/** Enough for any real test run, and a limit for a mutant that prints in an endless loop. */
+const MAXIMUM_OUTPUT = 10_000_000;
 
 /** Runs the transpiled unit tests from an output folder, in a child process. */
 export class TestRunner {
@@ -20,6 +24,7 @@ export class TestRunner {
     this.outputFolder = outputFolder;
     this.projectFolder = projectFolder;
     fs.rmSync(outputFolder, { recursive: true, force: true });
+    this.linkRuntime();
   }
 
   write(files: readonly GeneratedFile[]): void {
@@ -35,6 +40,11 @@ export class TestRunner {
       const start = performance.now();
       let output = "";
       let timedOut = false;
+      const collect = (data: Buffer) => {
+        if (output.length < MAXIMUM_OUTPUT) {
+          output += data;
+        }
+      };
       const child = spawn(process.execPath, [path.join(this.outputFolder, "index.mjs")], {
         cwd: this.projectFolder,
         stdio: ["ignore", "pipe", "pipe"],
@@ -44,8 +54,8 @@ export class TestRunner {
         // A mutant can loop without ever returning to the event loop, only SIGKILL ends that
         child.kill("SIGKILL");
       }, timeoutMilliseconds);
-      child.stdout.on("data", (data) => (output += data));
-      child.stderr.on("data", (data) => (output += data));
+      child.stdout.on("data", collect);
+      child.stderr.on("data", collect);
       child.on("error", (error) => {
         clearTimeout(timer);
         reject(error);
@@ -56,5 +66,17 @@ export class TestRunner {
         resolve({ status, output, milliseconds: performance.now() - start });
       });
     });
+  }
+
+  /**
+   * The generated code imports @abaplint/runtime. Give it the version that belongs to our transpiler,
+   * so the project needs no matching version, or none at all.
+   */
+  private linkRuntime(): void {
+    const runtime = path.dirname(createRequire(import.meta.url).resolve("@abaplint/runtime/package.json"));
+    const link = path.join(this.outputFolder, "node_modules", "@abaplint", "runtime");
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    // Windows allows a junction without administrator rights, other systems ignore the type
+    fs.symlinkSync(runtime, link, "junction");
   }
 }

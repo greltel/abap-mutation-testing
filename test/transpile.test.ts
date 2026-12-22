@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { type IRegistry, MemoryFile } from "@abaplint/core";
 import { readConfig } from "../src/config.ts";
-import { loadProject } from "../src/project.ts";
+import { buildRegistry, readProjectFiles } from "../src/project.ts";
 import { type GeneratedFile, ProjectTranspiler } from "../src/transpile.ts";
 import { fixture, LIBRARY_CACHE } from "./helpers.ts";
 
@@ -11,7 +11,8 @@ const CLASS_FILE = "zcl_discount.clas.abap";
 
 /** The fixture as a new registry, optionally with one more or one changed file. */
 function registryWith(...changes: MemoryFile[]): IRegistry {
-  const { registry } = loadProject(FOLDER, readConfig(FOLDER), LIBRARY_CACHE);
+  const config = readConfig(FOLDER);
+  const registry = buildRegistry(readProjectFiles(FOLDER, config), FOLDER, config, LIBRARY_CACHE);
   changes.forEach((file) => registry.addFile(file));
   return registry;
 }
@@ -109,6 +110,20 @@ test("invalid ABAP is reported and does not stay in the project", () => {
 
   assert.equal(original.parsedFile(CLASS_FILE).getRaw(), source);
   assertSameAsFull(transpileObject(original, CLASS_FILE, source), original);
+});
+
+test("code that abaplint accepts and the transpiler does not is reported as invalid", () => {
+  const unsupported = source
+    .replace("PUBLIC SECTION.", "PUBLIC SECTION.\n    METHODS then.")
+    .replace(/ENDCLASS\.\s*$/, "  METHOD then.\n  ENDMETHOD.\nENDCLASS.\n");
+  const result = original.transpileWith(CLASS_FILE, unsupported);
+  assert.deepEqual(result, { valid: false, errors: ['Method name "then" not allowed'] });
+  assertSameAsFull(transpileObject(original, CLASS_FILE, source), original);
+});
+
+test("a project that does not transpile is an error with the place in it", async () => {
+  const broken = new MemoryFile(CLASS_FILE, source.replace("result = 20.", "resultat = 20."));
+  await assert.rejects(transpileAll(registryWith(broken)), /does not transpile:\n.*resultat.*zcl_discount\.clas\.abap:21/i);
 });
 
 test("a file outside the project is refused", () => {

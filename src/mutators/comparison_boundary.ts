@@ -1,5 +1,5 @@
-import { type ABAPFile, Expressions } from "@abaplint/core";
-import type { Mutator, TokenChange } from "./mutator.ts";
+import { replaceOperators } from "./comparison.ts";
+import type { Mutator } from "./mutator.ts";
 
 const REPLACEMENTS = new Map([
   [">=", ">"],
@@ -12,21 +12,8 @@ const REPLACEMENTS = new Map([
   ["LT", "LE"],
 ]);
 
-/** Moves the boundary of a comparison: `>=` to `>`, `LT` to `LE`, in ABAP and in ABAP SQL. */
+/** Moves the boundary of a comparison: `>=` to `>`, `LT` to `LE`. */
 export const comparisonBoundary: Mutator = {
   name: "comparison boundary",
-
-  find(file: ABAPFile): TokenChange[] {
-    return file
-      .getStatements()
-      .flatMap((statement) => [
-        ...statement.findAllExpressions(Expressions.CompareOperator),
-        ...statement.findAllExpressions(Expressions.SQLCompareOperator),
-      ])
-      .flatMap((operator) => {
-        const token = operator.getFirstToken();
-        const replacement = REPLACEMENTS.get(token.getStr().toUpperCase());
-        return replacement === undefined ? [] : [{ token, replacement }];
-      });
-  },
+  find: (statement) => replaceOperators(statement, REPLACEMENTS),
 };

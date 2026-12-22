@@ -3,28 +3,47 @@ import { test } from "node:test";
 import { readConfig } from "../src/config.ts";
 import { fixture, temporaryFolder } from "./helpers.ts";
 
-test("reads input folder, libraries and transpiler options", () => {
+test("reads the configuration of a project", () => {
   const config = readConfig(fixture("discount-gap"));
   assert.deepEqual(config.inputFolders, ["src"]);
+  assert.equal(config.outputFolder, "output");
   assert.equal(config.libs[0]?.url, "https://github.com/open-abap/open-abap-core");
   assert.match(config.libs[0]?.ref ?? "", /^[0-9a-f]{40}$/);
   assert.equal(config.options.addCommonJS, true);
 });
 
-test("a missing file is an error", (t) => {
-  assert.throws(() => readConfig(temporaryFolder(t)), /abap_transpile\.json not found/);
+test("fills in what is not set", (t) => {
+  const folder = temporaryFolder(t, { "abap_transpile.json": '{ "input_folder": "src", "libs": [{ "folder": "lib" }] }' });
+  assert.deepEqual(readConfig(folder), {
+    inputFolders: ["src"],
+    inputFilter: [],
+    excludeFilter: [],
+    outputFolder: "output",
+    libs: [{ folder: "lib", files: ["/src/**"], excludeFilter: [] }],
+    skipDuplicateDependencies: false,
+    options: {},
+  });
 });
 
-test("a setting that is not supported yet is an error, not ignored", (t) => {
-  const unsupported = [
-    { input_filter: ["zcl_a"] },
-    { exclude_filter: ["zcl_a"] },
-    { options: { setup: { filename: "../setup.mjs" } } },
-    { libs: [{ url: "a" }, { url: "b" }] },
-    { libs: [{ url: "a", files: "/src/a/**" }] },
-  ];
-  for (const setting of unsupported) {
-    const folder = temporaryFolder(t, { "abap_transpile.json": JSON.stringify({ input_folder: "src", ...setting }) });
-    assert.throws(() => readConfig(folder), /Not supported yet/, JSON.stringify(setting));
-  }
+test("accepts lists, filters and another file name", (t) => {
+  const json = {
+    input_folder: ["src", "test"],
+    input_filter: ["zcl_a"],
+    exclude_filter: ["zcl_b"],
+    libs: [{ url: "x", files: "/a/**", exclude_filter: ["c"] }],
+    skip_duplicate_dependencies: true,
+  };
+  const folder = temporaryFolder(t, { "test/transpile.json": `\uFEFF${JSON.stringify(json)}` });
+  const config = readConfig(folder, "test/transpile.json");
+  assert.deepEqual(config.inputFolders, ["src", "test"]);
+  assert.deepEqual(config.inputFilter, [/zcl_a/i]);
+  assert.deepEqual(config.excludeFilter, [/zcl_b/i]);
+  assert.deepEqual(config.libs, [{ url: "x", files: ["/a/**"], excludeFilter: [/c/i] }]);
+  assert.equal(config.skipDuplicateDependencies, true);
+});
+
+test("problems with the file are explained", (t) => {
+  assert.throws(() => readConfig(temporaryFolder(t)), /abap_transpile\.json not found.*\n.*run off-stack/);
+  assert.throws(() => readConfig(temporaryFolder(t, { "abap_transpile.json": "{" })), /not valid JSON/);
+  assert.throws(() => readConfig(temporaryFolder(t, { "abap_transpile.json": "{}" })), /input_folder is missing/);
 });

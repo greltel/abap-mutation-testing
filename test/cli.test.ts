@@ -2,12 +2,59 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
-import { temporaryFolder } from "./helpers.ts";
+import { commitAll, copyOfFixture, git, temporaryFolder } from "./helpers.ts";
 
 const CLI = path.resolve(import.meta.dirname, "..", "src", "cli.ts");
 
-test("an error gives a readable message and exit code 1", (t) => {
-  const result = spawnSync(process.execPath, [CLI, temporaryFolder(t)], { encoding: "utf8" });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /^abap_transpile\.json not found in .*\n$/);
+function cli(...args: string[]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+  return { status, stdout, stderr };
+}
+
+test("the exit code tells whether the threshold is reached", (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+
+  const reached = cli(folder, "--threshold", "75");
+  assert.equal(reached.status, 0);
+  assert.match(reached.stdout, /^3 tests pass in .*, now with 4 mutants:\n\.\.S\.\n\nSurvived/m);
+  assert.match(reached.stdout, /4 mutants: 3 killed, 1 survived\nScore: 75%\n$/);
+
+  const missed = cli(folder, "--threshold", "76");
+  assert.equal(missed.status, 1);
+  assert.match(missed.stdout, /below the threshold of 76%/);
+});
+
+test("--since without changes has nothing to do", (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  git(folder, "init", "--quiet");
+  commitAll(folder, "first");
+  const result = cli(folder, "--since", "main", "--threshold", "100");
+  assert.equal(result.stdout.split("\n")[0], "No mutants: there is no changed ABAP code to mutate, or none that a mutator applies to.");
+  assert.equal(result.status, 0);
+});
+
+test("--config chooses another configuration", (t) => {
+  assert.match(cli(temporaryFolder(t), "--config", "test/other.json").stderr, /other\.json not found/);
+});
+
+test("problems give a readable message and exit code 2", (t) => {
+  const folder = temporaryFolder(t);
+  const problems: [args: string[], message: RegExp][] = [
+    [[folder], /^.*abap_transpile\.json not found\.\n[^\n]*\n$/],
+    [[folder, "--threshold", "high"], /^The threshold must be a number from 0 to 100, not "high"\n$/],
+    [[folder, "--threshold", "101"], /not "101"\n$/],
+    [[folder, "--speed"], /'--speed'[^]*Usage: abap-mutation/],
+    [[folder, "other"], /^Only one folder is possible/],
+  ];
+  for (const [args, message] of problems) {
+    const result = cli(...args);
+    assert.equal(result.status, 2, args.join(" "));
+    assert.match(result.stderr, message);
+  }
+});
+
+test("--help explains the options", () => {
+  const result = cli("--help");
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--threshold[^]*--since[^]*--config/);
 });
