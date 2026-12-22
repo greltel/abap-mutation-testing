@@ -77,7 +77,7 @@ test("any other event mutates everything, since limits it", (t) => {
   const folder = copyOfFixture(t, "discount-gap");
   git(folder, "init", "--quiet");
   commitAll(folder, "first");
-  assert.match(action(t, folder, {}).summary, /3 of 4 mutants detected, 1 survived/);
+  assert.match(action(t, folder, {}).summary, /5 of 6 mutants detected, 1 survived/);
   assert.match(action(t, folder, { INPUT_SINCE: "main" }).summary, /no changed ABAP code/);
 });
 

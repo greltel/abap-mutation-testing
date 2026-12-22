@@ -28,20 +28,37 @@ async function runFolder(folder: string, options: EngineOptions = {}) {
   assert.deepEqual(snapshot(folder), before, "the project must not change on disk");
   return {
     score: scoreOf(report.mutants).share,
-    mutants: report.mutants.map((mutant) => `${mutant.row} ${mutant.original} ${mutant.replacement} ${mutant.status}`),
+    mutants: report.mutants.map((mutant) => {
+      const change = mutant.replacement.trim() === "" ? "removed" : `${mutant.original} ${mutant.replacement}`;
+      return `${mutant.row} ${change} ${mutant.status}`;
+    }),
   };
 }
 
 test("without the boundary test one mutant survives", async () => {
   assert.deepEqual(await runFolder(fixture("discount-gap")), {
-    mutants: ["20 >= > killed", "20 >= < killed", "22 >= > survived", "22 >= < killed"],
-    score: 0.75,
+    mutants: [
+      "20 >= > killed",
+      "20 >= < killed",
+      "21 removed killed",
+      "22 >= > survived",
+      "22 >= < killed",
+      "23 removed killed",
+    ],
+    score: 5 / 6,
   });
 });
 
 test("with the boundary test no mutant survives", async () => {
   assert.deepEqual(await runFolder(fixture("discount-covered")), {
-    mutants: ["20 >= > killed", "20 >= < killed", "22 >= > killed", "22 >= < killed"],
+    mutants: [
+      "20 >= > killed",
+      "20 >= < killed",
+      "21 removed killed",
+      "22 >= > killed",
+      "22 >= < killed",
+      "23 removed killed",
+    ],
     score: 1,
   });
 });
@@ -59,8 +76,8 @@ test("a survivor is reported with its file and line", async () => {
   assert.equal(report.tests, 3);
   assert.equal(survivor?.className, "zcl_discount");
   assert.equal(survivor?.file, CLASS_FILE);
-  assert.equal(survivor?.lineBefore, "    ELSEIF amount >= 100.");
-  assert.equal(survivor?.lineAfter, "    ELSEIF amount > 100.");
+  assert.equal(survivor?.before, "ELSEIF amount >= 100.");
+  assert.equal(survivor?.after, "ELSEIF amount > 100.");
 });
 
 test("several workers give the same result in the same order, and leave no mutant behind", async (t) => {
@@ -69,7 +86,7 @@ test("several workers give the same result in the same order, and leave no mutan
   const alone = await runFolder(folder, { workers: 1 });
   const together = await runFolder(folder, { workers: 3, onMutant: ({ status }) => progress.push(status) });
   assert.deepEqual(together, alone);
-  assert.deepEqual(progress.sort(), ["killed", "killed", "killed", "survived"]);
+  assert.deepEqual(progress.sort(), ["killed", "killed", "killed", "killed", "killed", "survived"]);
 
   const output = path.join(folder, WORK_FOLDER, "out");
   assert.deepEqual(fs.readdirSync(output).sort(), ["1", "2", "3"]);
@@ -82,7 +99,7 @@ test("several workers give the same result in the same order, and leave no mutan
 test("there are never more workers than mutants", async (t) => {
   const folder = copyOfFixture(t, "discount-gap");
   await runFolder(folder, { workers: 64 });
-  assert.equal(fs.readdirSync(path.join(folder, WORK_FOLDER, "out")).length, 4);
+  assert.equal(fs.readdirSync(path.join(folder, WORK_FOLDER, "out")).length, 6);
 });
 
 test("an error in one worker ends the run", async (t) => {
@@ -106,7 +123,15 @@ test("only changed rows are mutated, or the whole class if its tests changed", a
   assert.deepEqual(changedRow.mutants, ["22 >= > survived", "22 >= < killed"]);
 
   const changedTest = await runFolder(folder, { changes: changes(TEST_FILE, []) });
-  assert.equal(changedTest.mutants.length, 4);
+  assert.equal(changedTest.mutants.length, 6);
+
+  // The statement starts in row 25 and the change is in its last row
+  const source = fs.readFileSync(path.join(folder, CLASS_FILE), "utf8");
+  writeFiles(folder, { [CLASS_FILE]: source.replace("    ENDIF.", "    ENDIF.\n    result = result\n           + 0.") });
+  assert.deepEqual((await runFolder(folder, { changes: changes(CLASS_FILE, [26]) })).mutants, [
+    "26 + - survived",
+    "25 removed survived",
+  ]);
 
   assert.deepEqual(await runFolder(folder, { changes: changes(CLASS_FILE, [5]) }), { mutants: [], score: undefined });
   assert.deepEqual(await runFolder(folder, { changes: new Map() }), { mutants: [], score: undefined });
@@ -122,7 +147,7 @@ test("a mutant that never ends counts as detected", async (t) => {
   const row = 22;
   const rows: Changes = new Map([[fs.realpathSync(path.join(folder, CLASS_FILE)), new Set([row])]]);
   assert.deepEqual(await runFolder(folder, { changes: rows }), {
-    mutants: [`${row} abap_true abap_false timeout`],
+    mutants: [`${row} abap_true abap_false timeout`, `${row} removed timeout`],
     score: 1,
   });
 });
@@ -145,11 +170,12 @@ test("local classes are mutated like the global class, and share its tests", asy
       "ENDCLASS.",
     ].join("\n"),
   });
-  const expected = ["7 >= > killed", "7 >= > survived", "7 >= < killed", "7 >= < killed"];
+  const localMutants = ["7 >= > killed", "7 >= > survived", "7 >= < killed", "7 >= < killed", "7 removed killed"];
+  const expected = ["19 removed killed", ...localMutants];
   const perClass: [string, number][] = [];
   const options: EngineOptions = { onBaseline: ({ mutantsPerClass }) => perClass.push(...mutantsPerClass) };
   assert.deepEqual((await runFolder(folder, options)).mutants, expected);
-  assert.deepEqual(perClass, [["zcl_discount", 4]]);
+  assert.deepEqual(perClass, [["zcl_discount", 6]]);
 
   const changes: Changes = new Map([[path.join(folder, TEST_FILE), new Set<number>()]]);
   assert.deepEqual((await runFolder(folder, { changes })).mutants, expected);
@@ -170,7 +196,7 @@ test("a global test class is not mutated", async (t) => {
       "ENDCLASS.",
     ].join("\n"),
   });
-  assert.equal((await runFolder(folder)).mutants.length, 4);
+  assert.equal((await runFolder(folder)).mutants.length, 6);
 });
 
 test("the setup script runs from its own place", async (t) => {
@@ -188,7 +214,7 @@ test("the setup script runs from its own place", async (t) => {
     "scripts/name.mjs": 'export const name = "result.txt";',
   });
   const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE });
-  assert.equal(scoreOf(report.mutants).share, 0.75);
+  assert.equal(scoreOf(report.mutants).share, 5 / 6);
   assert.equal(fs.readFileSync(path.join(folder, "scripts", "result.txt"), "utf8"), "objecttruetrue");
 
   fs.rmSync(path.join(folder, "scripts", "setup.mjs"));

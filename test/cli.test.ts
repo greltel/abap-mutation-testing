@@ -14,14 +14,14 @@ function cli(...args: string[]) {
 test("the exit code tells whether the threshold is reached", (t) => {
   const folder = copyOfFixture(t, "discount-gap");
 
-  const reached = cli(folder, "--threshold", "75");
+  const reached = cli(folder, "--threshold", "83");
   assert.equal(reached.status, 0);
   assert.equal(reached.stderr, "");
   assert.equal(
     reached.stdout.replace(/in \d+\.\d s/, "in 0.5 s"),
     [
-      "3 tests pass in 0.5 s. Now with 4 mutants in 1 class:",
-      "🟡 zcl_discount   75%  3 of 4 mutants detected, 1 survived",
+      "3 tests pass in 0.5 s. Now with 6 mutants in 1 class:",
+      "🟡 zcl_discount   83%  5 of 6 mutants detected, 1 survived",
       "",
       "--- Changes that no test noticed",
       "src/zcl_discount.clas.abap:22",
@@ -29,17 +29,17 @@ test("the exit code tells whether the threshold is reached", (t) => {
       "    + ELSEIF amount > 100.",
       "",
       "--- Result",
-      "🟡 75%: 3 of 4 mutants detected, 1 survived",
-      "✅ The score reaches the threshold of 75%.",
+      "🟡 83%: 5 of 6 mutants detected, 1 survived",
+      "✅ The score reaches the threshold of 83%.",
       "",
       "🟢 all changes noticed   🟡 some not noticed   🔴 none noticed",
       "",
     ].join("\n"),
   );
 
-  const missed = cli(folder, "--threshold", "76");
+  const missed = cli(folder, "--threshold", "84");
   assert.equal(missed.status, 1);
-  assert.match(missed.stdout, /❌ The score is below the threshold of 76%/);
+  assert.match(missed.stdout, /❌ The score is below the threshold of 84%/);
 });
 
 test("--since without changes has nothing to do", (t) => {

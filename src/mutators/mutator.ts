@@ -1,49 +1,101 @@
-import { type ABAPFile, Expressions, type Nodes, Statements, type Token, VirtualPosition } from "@abaplint/core";
+import { type ABAPFile, Expressions, Nodes, Statements, type Token, VirtualPosition } from "@abaplint/core";
 
-export interface TokenChange {
-  token: Token;
-  replacement: string;
-}
+/** Another text for one token, or a statement to take out. */
+export type Change = { token: Token; replacement: string } | { removed: Nodes.StatementNode };
 
-/** Finds the tokens of a statement that it can change. It never sees raw text. */
+/** Finds what it can change in a statement. It never sees raw text. */
 export interface Mutator {
   readonly name: string;
-  find(statement: Nodes.StatementNode): TokenChange[];
+  find(statement: Nodes.StatementNode): Change[];
 }
 
-/** One change to the source of a file. Row and column start at 1. */
+/** One change to the source of a file. Rows and columns start at 1. */
 export interface Mutation {
   mutator: string;
   row: number;
   column: number;
+  /** The last row it touches, a statement can have several. */
+  endRow: number;
   original: string;
   replacement: string;
+  /** For the reader: the code without and with the change, each on one line. */
+  before: string;
+  after: string;
 }
 
 /** Runs the mutators on the method bodies of a file and returns every possible change to its source once. */
 export function findMutations(file: ABAPFile, mutators: readonly Mutator[]): Mutation[] {
+  const source = file.getRaw();
   const mutations = new Map<string, Mutation>();
   for (const statement of methodStatements(file)) {
     for (const mutator of mutators) {
-      for (const { token, replacement } of mutator.find(statement)) {
-        // A token from a macro has the position of the macro call, there is nothing to replace there
-        if (token.getStart() instanceof VirtualPosition) {
-          continue;
+      for (const change of mutator.find(statement)) {
+        const mutation = "removed" in change ? removal(source, change.removed) : replacement(source, change);
+        if (mutation !== undefined) {
+          // In a chained statement (CHECK a > : b, c.) several statements share the tokens before the colon
+          const key = [mutator.name, mutation.row, mutation.column, mutation.replacement].join();
+          mutations.set(key, { mutator: mutator.name, ...mutation });
         }
-        const row = token.getRow();
-        const column = token.getCol();
-        // In a chained statement (CHECK a > : b, c.) several statements share the tokens before the colon
-        mutations.set([mutator.name, row, column, replacement].join(), {
-          mutator: mutator.name,
-          row,
-          column,
-          original: token.getStr(),
-          replacement,
-        });
       }
     }
   }
   return [...mutations.values()];
+}
+
+/** Returns the source with the mutation in it. */
+export function applyMutation(source: string, mutation: Pick<Mutation, "row" | "column" | "original" | "replacement">): string {
+  const { row, column, original, replacement } = mutation;
+  const start = offsetOf(source, row, column);
+  if (!source.startsWith(original, start)) {
+    throw new Error(`Expected "${original}" in row ${row}, column ${column}`);
+  }
+  return source.slice(0, start) + replacement + source.slice(start + original.length);
+}
+
+function replacement(source: string, change: { token: Token; replacement: string }): Omit<Mutation, "mutator"> | undefined {
+  const { token } = change;
+  if (isFromMacro(token)) {
+    return undefined;
+  }
+  const row = token.getRow();
+  const place = { row, column: token.getCol(), endRow: row, original: token.getStr(), replacement: change.replacement };
+  const line = (text: string) => text.split("\n")[row - 1]!.trim();
+  return { ...place, before: line(source), after: line(applyMutation(source, place)) };
+}
+
+function removal(source: string, statement: Nodes.StatementNode): Omit<Mutation, "mutator"> | undefined {
+  const first = statement.getFirstToken();
+  const last = statement.getLastToken();
+  // The parts of a chained statement (CLEAR: a, b.) cannot be taken out one by one
+  if (isFromMacro(first) || isFromMacro(last) || statement.getColon() !== undefined) {
+    return undefined;
+  }
+  const start = offsetOf(source, first.getRow(), first.getCol());
+  const end = offsetOf(source, last.getRow(), last.getCol()) + last.getStr().length;
+  const original = source.slice(start, end);
+  return {
+    row: first.getRow(),
+    column: first.getCol(),
+    endRow: last.getRow(),
+    original,
+    // The line breaks stay, so all other code keeps its row
+    replacement: original.replace(/[^\r\n]/g, ""),
+    before: statement.concatTokens(),
+    after: "(statement removed)",
+  };
+}
+
+/** A token from a macro has the position of the macro call, there is nothing to change there. */
+function isFromMacro(token: Token): boolean {
+  return token.getStart() instanceof VirtualPosition;
+}
+
+function offsetOf(source: string, row: number, column: number): number {
+  let lineStart = 0;
+  for (let line = 1; line < row; line++) {
+    lineStart = source.indexOf("\n", lineStart) + 1;
+  }
+  return lineStart + column - 1;
 }
 
 /**
@@ -72,17 +124,4 @@ function methodStatements(file: ABAPFile): Nodes.StatementNode[] {
     }
     return insideMethod && !insideTestClass;
   });
-}
-
-/** Returns the source with the mutation in it. */
-export function applyMutation(source: string, mutation: Mutation): string {
-  const lines = source.split("\n");
-  const line = lines[mutation.row - 1] ?? "";
-  const start = mutation.column - 1;
-  const end = start + mutation.original.length;
-  if (line.slice(start, end) !== mutation.original) {
-    throw new Error(`Expected "${mutation.original}" in row ${mutation.row}, column ${mutation.column}`);
-  }
-  lines[mutation.row - 1] = line.slice(0, start) + mutation.replacement + line.slice(end);
-  return lines.join("\n");
 }

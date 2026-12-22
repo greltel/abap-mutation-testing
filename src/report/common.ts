@@ -5,6 +5,9 @@ export const NOTHING_TO_DO = "No mutants: there is no changed ABAP code to mutat
 
 export const LEGEND = ["🟢 all changes noticed", "🟡 some not noticed", "🔴 none noticed"];
 
+/** A long statement is cut in the report, the row leads to the whole of it. */
+const MAXIMUM_CODE = 160;
+
 export function icon({ share }: Score): string {
   if (share === undefined) {
     return "⚪";
@@ -33,8 +36,8 @@ export function thresholdText(score: Score, threshold: number | undefined): stri
     : `✅ The score reaches the threshold of ${threshold}%.`;
 }
 
-/** One line of code, with every change to it that no test noticed. */
-export interface SurvivingLine {
+/** One piece of code, with every change to it that no test noticed. */
+export interface SurvivingCode {
   className: string;
   file: string;
   row: number;
@@ -42,13 +45,18 @@ export interface SurvivingLine {
   after: string[];
 }
 
-export function survivingLines(mutants: readonly MutantResult[]): SurvivingLine[] {
+export function survivingCode(mutants: readonly MutantResult[]): SurvivingCode[] {
   const survivors = mutants.filter((mutant) => mutant.status === "survived");
-  return [...Map.groupBy(survivors, ({ file, row }) => `${file}:${row}`).values()].map((all) => ({
+  // A statement over several lines is not the same code as its first line
+  return [...Map.groupBy(survivors, ({ file, row, before }) => `${file}:${row}:${before}`).values()].map((all) => ({
     className: all[0]!.className,
     file: all[0]!.file,
     row: all[0]!.row,
-    before: all[0]!.lineBefore.trim(),
-    after: all.map((mutant) => mutant.lineAfter.trim()),
+    before: shorten(all[0]!.before),
+    after: all.map((mutant) => shorten(mutant.after)),
   }));
+}
+
+function shorten(code: string): string {
+  return code.length > MAXIMUM_CODE ? `${code.slice(0, MAXIMUM_CODE)} ...` : code;
 }
