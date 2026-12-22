@@ -15,16 +15,26 @@ export function annotations(mutants: readonly MutantResult[]): string[] {
   if (places.length === 0) {
     return [];
   }
-  const count = places.length > MAXIMUM ? `${MAXIMUM} of ${places.length}, all are on the summary page` : `${places.length}`;
+  const isMore = places.length > MAXIMUM;
+  const count = isMore ? `${MAXIMUM} of ${places.length}, all are on the summary page` : `${places.length}`;
+  const notes = places.slice(0, MAXIMUM).map((place, index) => warning(place, isMore && index === MAXIMUM - 1));
   // The notes would repeat the report in the log, so they are in a closed group
-  return [`::group::Notes in the pull request: ${count}`, ...places.slice(0, MAXIMUM).map(warning), "::endgroup::"];
+  return [`::group::Notes in the pull request: ${count}`, ...notes, "::endgroup::"];
 }
 
-function warning({ file, row, before, after }: SurvivingCode): string {
-  const text =
-    after.length === 1
-      ? ["No test noticed this change:", `- ${before}`, `+ ${after[0]}`]
-      : [`No test noticed these ${after.length} changes, one at a time:`, `- ${before}`, ...after.map((code) => `+ ${code}`)];
+/** Says "this line becomes" and not "this change", because the reader looks at a change of their own. */
+function warning({ file, row, after, removed, hints }: SurvivingCode, isLastOfMore: boolean): string {
+  const text: string[] = [];
+  if (after.length > 0) {
+    text.push(`All unit tests still pass if this line becomes${after.length === 1 ? "" : " one of these"}:`, ...after);
+  }
+  if (removed) {
+    text.push(after.length > 0 ? "They also pass without this statement." : "All unit tests still pass without this statement.");
+  }
+  text.push("If that would be a bug, a test is missing.", ...hints);
+  if (isLastOfMore) {
+    text.push("More places are on the summary page of the run.");
+  }
   return `::warning file=${property(file)},line=${row},title=ABAP mutation testing::${data(text.join("\n"))}`;
 }
 

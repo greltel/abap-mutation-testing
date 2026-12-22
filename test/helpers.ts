@@ -4,7 +4,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { type ABAPFile, ABAPObject, MemoryFile, Registry } from "@abaplint/core";
 import { readConfig } from "../src/config.ts";
-import type { MutantResult } from "../src/engine.ts";
+import type { MutantResult, MutationReport } from "../src/engine.ts";
 import { resolveLibrary } from "../src/libs.ts";
 import { applyMutation, findMutations, type Mutator } from "../src/mutators/mutator.ts";
 
@@ -117,4 +117,9 @@ export function mutant(values: Partial<MutantResult> & Pick<MutantResult, "statu
     after: "IF a >= b.",
     ...values,
   };
+}
+
+/** A report about the whole project, unless the values say something else. */
+export function report(mutants: MutantResult[], values: Partial<MutationReport> = {}): MutationReport {
+  return { tests: 3, mutants, stable: true, onlyChanges: false, leftOut: [], withoutTestClass: [], ...values };
 }

@@ -233,6 +233,30 @@ test("the setup script runs from its own place", async (t) => {
   await assert.rejects(runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE }), /Setup script not found: .*setup\.mjs/);
 });
 
+test("the report knows what was left out, and which classes have no test class", async (t) => {
+  const folder = fs.realpathSync(copyOfFixture(t, "discount-gap", { exclude_filter: ["zcl_left_out", "zcl_changed"] }));
+  const extra = (name: string) =>
+    `CLASS ${name} DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS run.\n    DATA x TYPE i.\nENDCLASS.\n` +
+    `CLASS ${name} IMPLEMENTATION.\n  METHOD run.\n    x = 1.\n  ENDMETHOD.\nENDCLASS.\n`;
+  writeFiles(folder, {
+    "src/zcl_left_out.clas.abap": extra("zcl_left_out"),
+    "src/zcl_changed.clas.abap": extra("zcl_changed"),
+    "src/zcl_changed.clas.locals_imp.abap": "",
+    "src/zcl_no_tests.clas.abap": extra("zcl_no_tests"),
+  });
+  const all = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE });
+  assert.equal(all.onlyChanges, false);
+  assert.deepEqual(all.leftOut, ["zcl_changed", "zcl_left_out"]);
+  assert.deepEqual(all.withoutTestClass, ["zcl_no_tests"]);
+
+  // Only the local classes of zcl_changed changed
+  const changes: Changes = new Map([[path.join(folder, "src/zcl_changed.clas.locals_imp.abap"), "all"]]);
+  const changed = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, changes });
+  assert.equal(changed.onlyChanges, true);
+  assert.deepEqual(changed.mutants, []);
+  assert.deepEqual(changed.leftOut, ["zcl_changed"]);
+});
+
 test("a mutant that says nothing about the tests does not count", async (t) => {
   const folder = copyOfFixture(t, "discount-gap");
   const replace = (from: string, to: string): Mutator => ({
