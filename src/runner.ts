@@ -5,7 +5,8 @@ import path from "node:path";
 import type { GeneratedFile } from "./transpile.ts";
 
 export interface TestRun {
-  status: "passed" | "failed" | "timeout";
+  /** Broken means that the generated code itself has an error, so no unit test can be the reason. */
+  status: "passed" | "failed" | "timeout" | "broken";
   /** What the test run printed, stdout and stderr together. */
   output: string;
   milliseconds: number;
@@ -13,6 +14,14 @@ export interface TestRun {
 
 /** Enough for any real test run, and a limit for a mutant that prints in an endless loop. */
 const MAXIMUM_OUTPUT = 10_000_000;
+
+/** ABAP cannot cause these. Other JavaScript errors stand for a short dump, for example a TypeError. */
+const BROKEN_CODE = /^(?:SyntaxError|ReferenceError)\b.*$|^.*\bERR_MODULE_NOT_FOUND\b.*$/m;
+
+/** The line that says why the generated code is broken. */
+export function brokenCode(output: string): string | undefined {
+  return BROKEN_CODE.exec(output)?.[0].trim();
+}
 
 /** Runs the transpiled unit tests from an output folder, in a child process. */
 export class TestRunner {
@@ -64,7 +73,8 @@ export class TestRunner {
       });
       child.on("close", (code) => {
         clearTimeout(timer);
-        const status = timedOut ? "timeout" : code === 0 ? "passed" : "failed";
+        const failure = brokenCode(output) === undefined ? "failed" : "broken";
+        const status = timedOut ? "timeout" : code === 0 ? "passed" : failure;
         resolve({ status, output, milliseconds: performance.now() - start });
       });
     });

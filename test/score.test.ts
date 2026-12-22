@@ -5,14 +5,14 @@ import { mutant } from "./helpers.ts";
 
 const mutants = (...statuses: Parameters<typeof mutant>[0]["status"][]) => statuses.map((status) => mutant({ status }));
 
-test("a timeout counts as detected, invalid ABAP does not count", () => {
-  assert.deepEqual(scoreOf(mutants("killed", "timeout", "survived", "survived", "compile error")), {
+test("a timeout counts as detected, an untestable mutant does not count", () => {
+  assert.deepEqual(scoreOf(mutants("killed", "timeout", "survived", "survived", "untestable")), {
     detected: 2,
     survived: 2,
-    invalid: 1,
+    untestable: 1,
     share: 0.5,
   });
-  assert.equal(scoreOf(mutants("compile error")).share, undefined);
+  assert.equal(scoreOf(mutants("untestable")).share, undefined);
   assert.equal(scoreOf([]).share, undefined);
 });
 

@@ -15,9 +15,17 @@ concurrency:
 
 jobs:
   check:
-    name: Type-check, test and build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: ['22', '24', '26']
+        include:
+          - os: windows-latest
+            node: '22'
 
     steps:
       - name: Checkout
@@ -26,7 +34,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version-file: '.nvmrc'
+          node-version: ${{ matrix.node }}
           cache: 'npm'
 
       - name: Install dependencies
@@ -47,6 +55,28 @@ jobs:
 
       - name: Guard against changed source files
         run: git diff --exit-code
+
+  # Every mutant once more without our engine: written into the files, transpiled as a whole, tested
+  compare:
+    name: Compare with abap_transpile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compare
+        run: npm run compare
 
   # Runs the Action like any other repository does: a pull request mutates what it changes,
   # a push or a manual run mutates the whole fixture, where one of six mutants survives

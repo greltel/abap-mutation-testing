@@ -3,6 +3,11 @@ import { belowThreshold, type Score } from "../score.ts";
 
 export const NOTHING_TO_DO = "No mutants: there is no changed ABAP code to mutate, or none that a mutator applies to.";
 
+export const UNSTABLE =
+  "⚠️ The unit tests failed when they ran again at the end without any change. They are not stable, so this result can be wrong.";
+
+export const ISSUES = "https://github.com/greltel/abap-mutation-testing/issues";
+
 export const LEGEND = ["🟢 all changes noticed", "🟡 some not noticed", "🔴 none noticed"];
 
 /** A long statement is cut in the report, the row leads to the whole of it. */
@@ -22,9 +27,9 @@ export function percent({ share }: Score): string {
 }
 
 /** For example "29 of 34 mutants detected, 5 survived". */
-export function countText({ detected, survived, invalid }: Score): string {
+export function countText({ detected, survived, untestable }: Score): string {
   const text = `${detected} of ${detected + survived} mutants detected, ${survived} survived`;
-  return invalid === 0 ? text : `${text}, ${invalid} not valid ABAP`;
+  return untestable === 0 ? text : `${text}, ${untestable} could not be tested`;
 }
 
 export function thresholdText(score: Score, threshold: number | undefined): string | undefined {
@@ -55,6 +60,13 @@ export function survivingCode(mutants: readonly MutantResult[]): SurvivingCode[]
     before: shorten(all[0]!.before),
     after: all.map((mutant) => shorten(mutant.after)),
   }));
+}
+
+/** One line for each mutant that could not be tested, with the reason. */
+export function problems(mutants: readonly MutantResult[]): string[] {
+  return mutants
+    .filter((mutant) => mutant.status === "untestable")
+    .map(({ file, row, before, after, problem }) => `${file}:${row} ${shorten(before)} => ${shorten(after)}: ${problem}`);
 }
 
 function shorten(code: string): string {

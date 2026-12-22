@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { type IRegistry, MemoryFile } from "@abaplint/core";
 import { readConfig } from "../src/config.ts";
+import { resolveLibrary } from "../src/libs.ts";
 import { buildRegistry, readProjectFiles } from "../src/project.ts";
 import { type GeneratedFile, ProjectTranspiler } from "../src/transpile.ts";
 import { fixture, LIBRARY_CACHE } from "./helpers.ts";
@@ -93,6 +94,18 @@ test("a class over 250 lines that others inherit from gives the same output as t
   assertSameAsFull(transpileObject(full, "zcl_parent.clas.abap", parent), full);
   assertSameAsFull(transpileObject(full, "zcl_parent.clas.abap", parent), full);
   assertSameAsFull(transpileObject(full, "zcl_child.clas.abap", child), full);
+});
+
+test("every class of open-abap-core gives the same output on its own as in the full transpile", async () => {
+  const config = readConfig(FOLDER);
+  const library = resolveLibrary(config.libs[0]!, FOLDER, LIBRARY_CACHE);
+  const files = readProjectFiles(library, { ...config, inputFolders: ["src"], excludeFilter: [/\.testclasses\.abap$/] });
+  const full = await transpileAll(buildRegistry(files, library, { ...config, libs: [] }, LIBRARY_CACHE));
+  const classes = files.filter((file) => file.filename.endsWith(".clas.abap"));
+  assert.ok(classes.length > 250);
+  for (const { filename, source } of classes) {
+    assertSameAsFull(transpileObject(full, filename, source), full);
+  }
 });
 
 test("invalid ABAP is reported and does not stay in the project", () => {

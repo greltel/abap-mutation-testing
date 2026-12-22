@@ -1,13 +1,13 @@
 import type { MutationReport } from "../engine.ts";
 import { type Score, scoreOf } from "../score.ts";
-import { countText, icon, LEGEND, NOTHING_TO_DO, percent, survivingCode, thresholdText } from "./common.ts";
+import { countText, icon, ISSUES, LEGEND, NOTHING_TO_DO, percent, problems, survivingCode, thresholdText, UNSTABLE } from "./common.ts";
 
 /** With more surviving places than this the reader opens the classes one by one. */
 const MAXIMUM_OPEN = 10;
 
 /** The report as Markdown, for the summary page of a GitHub Actions job. */
 export function markdownSummary(
-  { tests, mutants }: MutationReport,
+  { tests, mutants, stable }: MutationReport,
   threshold: number | undefined,
   linkTo: (file: string, row: number) => string | undefined,
 ): string {
@@ -24,6 +24,7 @@ export function markdownSummary(
     "",
     `**${countText(score)}**, with ${tests} unit tests.`,
     ...(verdict === undefined ? [] : ["", `**${verdict}**`]),
+    ...(stable ? [] : ["", `**${UNSTABLE}**`]),
     "",
     "| | Class | Score | Detected | Survived |",
     "| --- | --- | --- | --- | --- |",
@@ -54,6 +55,12 @@ export function markdownSummary(
       }
       lines.push("", "</details>");
     }
+  }
+
+  const untestable = problems(mutants);
+  if (untestable.length > 0) {
+    lines.push("", `<details><summary>${untestable.length} could not be tested</summary>`, "");
+    lines.push(`Please [report it](${ISSUES}).`, "", "````text", ...untestable, "````", "", "</details>");
   }
   return `${lines.join("\n")}\n`;
 }

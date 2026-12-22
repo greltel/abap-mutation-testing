@@ -23,7 +23,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --project tsconfig.build.json",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "npm run typecheck && npm run build && npm test"
+    "check": "npm run typecheck && npm run build && npm test",
+    "compare": "node test/official/compare.ts test/fixtures/known-answers"
   },
   "dependencies": {
     "@abaplint/core": "2.120.149",
@@ -31,6 +32,8 @@
     "@abaplint/transpiler": "2.15.6"
   },
   "devDependencies": {
+    "@abaplint/database-sqlite": "2.14.35",
+    "@abaplint/transpiler-cli": "2.15.6",
     "@types/node": "22.20.8",
     "typescript": "7.1.2"
   }

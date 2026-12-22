@@ -5,12 +5,13 @@ import { readConfig } from "./config.ts";
 import type { Changes } from "./diff.ts";
 import { UserError } from "./errors.ts";
 import { allMutators } from "./mutators/index.ts";
-import { applyMutation, findMutations, type Mutation } from "./mutators/mutator.ts";
+import { applyMutation, findMutations, type Mutation, type Mutator } from "./mutators/mutator.ts";
 import { buildRegistry, readProjectFiles, type SourceFile } from "./project.ts";
-import { TestRunner } from "./runner.ts";
-import { ProjectTranspiler, type TranspilerOptions } from "./transpile.ts";
+import { brokenCode, TestRunner } from "./runner.ts";
+import { type GeneratedFile, ProjectTranspiler, type TranspilerOptions } from "./transpile.ts";
 
-export type MutantStatus = "killed" | "timeout" | "survived" | "compile error";
+/** Untestable mutants say nothing about the unit tests, so they do not count. */
+export type MutantStatus = "killed" | "timeout" | "survived" | "untestable";
 
 export interface MutantResult extends Mutation {
   /** The global class, also for a mutant in one of its local classes. */
@@ -20,12 +21,16 @@ export interface MutantResult extends Mutation {
   /** The code itself changed, and not only the tests of its class. Always true if everything is mutated. */
   changed: boolean;
   status: MutantStatus;
+  /** Why it is untestable. */
+  problem?: string;
 }
 
 export interface MutationReport {
   /** How many unit tests ran for each mutant, 0 if there was nothing to mutate. */
   tests: number;
   mutants: MutantResult[];
+  /** False if the unit tests failed at the end without any change. Then every result can be wrong. */
+  stable: boolean;
 }
 
 /** The unit tests passed without mutants, now the mutants follow. */
@@ -42,6 +47,8 @@ export interface EngineOptions {
   changes?: Changes | undefined;
   /** Where fetched libraries are kept, by default inside the work folder. */
   cacheFolder?: string | undefined;
+  /** By default all of them. */
+  mutators?: readonly Mutator[] | undefined;
   /** How many mutants to test at the same time, by default one for each processor core. */
   workers?: number | undefined;
   onBaseline?: (baseline: Baseline) => void;
@@ -68,7 +75,7 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
   const files = readProjectFiles(projectFolder, config);
   const candidates = files.filter((file) => isMutable(file) && changedRows(file, options.changes) !== undefined);
   if (candidates.length === 0) {
-    return { tests: 0, mutants: [] };
+    return { tests: 0, mutants: [], stable: true };
   }
 
   const workFolder = createWorkFolder(projectFolder);
@@ -80,9 +87,9 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
     registry,
     withSetupFrom(path.resolve(projectFolder, config.outputFolder), workerFolder(1), config.options),
   );
-  const mutants = candidates.flatMap((file) => findMutants(transpiler, file, options.changes));
+  const mutants = candidates.flatMap((file) => findMutants(transpiler, file, options));
   if (mutants.length === 0) {
-    return { tests: 0, mutants: [] };
+    return { tests: 0, mutants: [], stable: true };
   }
 
   const createRunner = (worker: number): TestRunner => {
@@ -106,7 +113,9 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
     options.onMutant?.(result);
     return result;
   });
-  return { tests: baseline.tests, mutants: results };
+  // Every worker has the original code again. All at once, because tests can also get in the way of each other
+  const again = await Promise.all(runners.map((runner) => runner.run(timeout)));
+  return { tests: baseline.tests, mutants: results, stable: again.every(({ status }) => status === "passed") };
 }
 
 /** Every worker takes the next item as soon as it is free. The results keep the order of the items. */
@@ -152,10 +161,10 @@ function changedRows(file: SourceFile, changes: Changes | undefined): ReadonlySe
   return changes.has(testClasses) ? "all" : changes.get(file.path);
 }
 
-function findMutants(transpiler: ProjectTranspiler, file: SourceFile, changes: Changes | undefined): Mutant[] {
+function findMutants(transpiler: ProjectTranspiler, file: SourceFile, { changes, mutators }: EngineOptions): Mutant[] {
   const rows = changedRows(file, changes);
   const ownRows = changes === undefined ? "all" : changes.get(file.path);
-  return findMutations(transpiler.parsedFile(file.filename), allMutators)
+  return findMutations(transpiler.parsedFile(file.filename), mutators ?? allMutators)
     .filter((mutation) => touches(mutation, rows))
     .map((mutation) => ({ file, mutation, changed: touches(mutation, ownRows) }));
 }
@@ -205,24 +214,45 @@ async function testMutant(
   { file, mutation, changed }: Mutant,
   timeout: number,
 ): Promise<MutantResult> {
-  const result = (status: MutantStatus): MutantResult => ({
+  const result = (status: MutantStatus, problem?: string): MutantResult => ({
     ...mutation,
     className: classNameOf(file),
     file: path.relative(projectFolder, file.path).replaceAll("\\", "/"),
     changed,
     status,
+    ...(problem !== undefined && { problem }),
   });
 
   const transpiled = transpiler.transpileWith(file.filename, applyMutation(file.source, mutation));
   if (!transpiled.valid) {
-    return result("compile error");
+    return result("untestable", `Not valid ABAP: ${transpiled.errors[0]}`);
   }
+  const paths = new Set(transpiled.files.map((generated) => generated.path));
+  const originals = transpiler.files.filter((original) => paths.has(original.path));
+  if (sameCode(transpiled.files, originals)) {
+    // It would survive any test
+    return result("untestable", "The change makes no difference in the generated code");
+  }
+
   runner.write(transpiled.files);
   try {
-    const { status } = await runner.run(timeout);
-    return result(status === "passed" ? "survived" : status === "failed" ? "killed" : "timeout");
+    const run = await runner.run(timeout);
+    switch (run.status) {
+      case "passed":
+        return result("survived");
+      case "failed":
+        return result("killed");
+      case "timeout":
+        return result("timeout");
+      case "broken":
+        return result("untestable", `The generated code is broken: ${brokenCode(run.output)}`);
+    }
   } finally {
-    const written = new Set(transpiled.files.map((generated) => generated.path));
-    runner.write(transpiler.files.filter((original) => written.has(original.path)));
+    runner.write(originals);
   }
+}
+
+function sameCode(files: readonly GeneratedFile[], others: readonly GeneratedFile[]): boolean {
+  const codes = new Map(others.map((other) => [other.path, other.code]));
+  return files.every((file) => codes.get(file.path) === file.code);
 }
