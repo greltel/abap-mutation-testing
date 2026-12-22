@@ -1,6 +1,6 @@
 import type { Baseline, MutantResult, MutationReport } from "../engine.ts";
 import { scoreOf } from "../score.ts";
-import { countText, icon, LEGEND, NOTHING_TO_DO, percent, survivingCode, thresholdText } from "./common.ts";
+import { countText, icon, ISSUES, LEGEND, NOTHING_TO_DO, percent, problems, survivingCode, thresholdText, UNSTABLE } from "./common.ts";
 
 const QUIET_MILLISECONDS = 30_000;
 
@@ -46,7 +46,7 @@ export class Progress {
 }
 
 /** GitHub hides empty lines in the log of an Action, so the text must be readable without them. */
-export function consoleReport({ mutants }: MutationReport, threshold: number | undefined): string {
+export function consoleReport({ mutants, stable }: MutationReport, threshold: number | undefined): string {
   if (mutants.length === 0) {
     return `⚪ ${NOTHING_TO_DO}`;
   }
@@ -58,11 +58,18 @@ export function consoleReport({ mutants }: MutationReport, threshold: number | u
       lines.push(`${file}:${row}`, `    - ${before}`, ...after.map((line) => `    + ${line}`));
     }
   }
+  const untestable = problems(mutants);
+  if (untestable.length > 0) {
+    lines.push("", `--- Could not be tested, please report it: ${ISSUES}`, ...untestable);
+  }
   const score = scoreOf(mutants);
   lines.push("", "--- Result", `${icon(score)} ${percent(score)}: ${countText(score)}`);
   const verdict = thresholdText(score, threshold);
   if (verdict !== undefined) {
     lines.push(verdict);
+  }
+  if (!stable) {
+    lines.push(UNSTABLE);
   }
   lines.push("", LEGEND.join("   "));
   return lines.join("\n");

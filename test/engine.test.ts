@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Changes } from "../src/diff.ts";
 import { type EngineOptions, runMutationTesting, WORK_FOLDER } from "../src/engine.ts";
+import type { Mutator } from "../src/mutators/mutator.ts";
 import { scoreOf } from "../src/score.ts";
 import { copyOfFixture, fixture, LIBRARY_CACHE, writeFiles } from "./helpers.ts";
 
@@ -230,6 +231,47 @@ test("the setup script runs from its own place", async (t) => {
 
   fs.rmSync(path.join(folder, "scripts", "setup.mjs"));
   await assert.rejects(runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE }), /Setup script not found: .*setup\.mjs/);
+});
+
+test("a mutant that says nothing about the tests does not count", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  const replace = (from: string, to: string): Mutator => ({
+    name: "test",
+    find: (statement) =>
+      statement.getTokens().flatMap((token) => (token.getStr() === from ? [{ token, replacement: to }] : [])),
+  });
+  const run = (mutator: Mutator) =>
+    runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, mutators: [mutator], changes: undefined });
+
+  const sameInAbap = (await run(replace("result", "RESULT"))).mutants;
+  assert.deepEqual(new Set(sameInAbap.map(({ status }) => status)), new Set(["untestable"]));
+  assert.match(sameInAbap[0]?.problem ?? "", /no difference in the generated code/);
+
+  const invalid = (await run(replace("amount", "missing"))).mutants;
+  assert.deepEqual(new Set(invalid.map(({ status }) => status)), new Set(["untestable"]));
+  assert.match(invalid[0]?.problem ?? "", /^Not valid ABAP: zcl_discount\.clas\.abap:20 .*missing/);
+});
+
+test("unit tests that fail at the end without a change are unstable", async (t) => {
+  // Before the first test and after each of the 6 mutants the setup works, at the end it does not
+  const setup = { filename: "../setup.mjs", preFunction: "setup" };
+  const folder = copyOfFixture(t, "discount-gap", { output_folder: "output", options: { addCommonJS: true, setup } });
+  const script = (limit: number) => ({
+    "setup.mjs": [
+      'import fs from "node:fs";',
+      "export async function setup() {",
+      '  const file = new URL("runs.txt", import.meta.url);',
+      '  fs.appendFileSync(file, "x");',
+      `  if (fs.readFileSync(file, "utf8").length > ${limit}) throw new Error("full");`,
+      "}",
+    ].join("\n"),
+    "runs.txt": "",
+  });
+  const options = { cacheFolder: LIBRARY_CACHE, workers: 1 };
+  writeFiles(folder, script(7));
+  assert.equal((await runMutationTesting(folder, options)).stable, false);
+  writeFiles(folder, script(8));
+  assert.equal((await runMutationTesting(folder, options)).stable, true);
 });
 
 test("a project whose tests already fail is refused", async (t) => {

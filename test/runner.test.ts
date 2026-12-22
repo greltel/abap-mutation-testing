@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test, type TestContext } from "node:test";
-import { TestRunner } from "../src/runner.ts";
+import { brokenCode, TestRunner } from "../src/runner.ts";
 import { temporaryFolder } from "./helpers.ts";
 
 function runScript(t: TestContext, code: string, timeout = 10_000) {
@@ -21,6 +21,22 @@ test("any other exit code means a test failed", async (t) => {
   const run = await runScript(t, "console.error('broken'); process.exitCode = 1");
   assert.equal(run.status, "failed");
   assert.match(run.output, /broken/);
+});
+
+test("an error that ABAP cannot cause means that the generated code is broken", async (t) => {
+  const broken = [
+    ["const a = ;", /^SyntaxError: /],
+    ["try { missing(); } catch (error) { console.log(error); process.exitCode = 1; }", /^ReferenceError: missing is not defined$/],
+    ["await import('./missing.mjs')", /ERR_MODULE_NOT_FOUND/],
+  ] as const;
+  for (const [code, reason] of broken) {
+    const run = await runScript(t, code);
+    assert.equal(run.status, "broken", code);
+    assert.match(brokenCode(run.output) ?? "", reason);
+  }
+  // Stands for a short dump, such as a field symbol that is not assigned
+  assert.equal((await runScript(t, "undefined.langu")).status, "failed");
+  assert.equal((await runScript(t, "console.log('SyntaxError: only printed')")).status, "passed");
 });
 
 test("an endless loop is stopped at the time limit", async (t) => {
