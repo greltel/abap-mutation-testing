@@ -47,6 +47,8 @@ export class TestRunner {
       };
       const child = spawn(process.execPath, [path.join(this.outputFolder, "index.mjs")], {
         cwd: this.projectFolder,
+        // Most of the time goes into loading the generated code, and one mutant changes only one class of it
+        env: { ...process.env, NODE_COMPILE_CACHE: path.join(this.outputFolder, "compile-cache") },
         stdio: ["ignore", "pipe", "pipe"],
       });
       const timer = setTimeout(() => {

@@ -126,6 +126,18 @@ test("a project that does not transpile is an error with the place in it", async
   await assert.rejects(transpileAll(registryWith(broken)), /does not transpile:\n.*resultat.*zcl_discount\.clas\.abap:21/i);
 });
 
+test("skipped object types give no warning, anything else still does", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const registry = registryWith();
+  const getObjects = registry.getObjects.bind(registry);
+  t.mock.method(registry, "getObjects", () => {
+    console.warn("something else");
+    return getObjects();
+  }, { times: 1 });
+  await transpileAll(registry);
+  assert.deepEqual(warn.mock.calls.map((call) => call.arguments[0]), ["something else"]);
+});
+
 test("a file outside the project is refused", () => {
   assert.throws(() => original.transpileWith("zcl_other.clas.abap", ""), /zcl_other\.clas\.abap/);
 });
