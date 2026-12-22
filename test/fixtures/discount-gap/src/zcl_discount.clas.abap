@@ -19,7 +19,7 @@ CLASS zcl_discount IMPLEMENTATION.
     " amount >= 1000 earns 20 percent, amount >= 100 earns 10 percent
     IF amount >= 1000.
       result = 20.
-    ELSEIF amount  >= 100.
+    ELSEIF amount >= 100.
       result = 10.
     ENDIF.
   ENDMETHOD.
