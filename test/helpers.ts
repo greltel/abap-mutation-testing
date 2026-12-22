@@ -107,6 +107,7 @@ export function mutant(values: Partial<MutantResult> & Pick<MutantResult, "statu
     mutator: "comparison boundary",
     className,
     file: `src/${className}.clas.abap`,
+    changed: true,
     row: 1,
     column: 10,
     endRow: values.row ?? 1,

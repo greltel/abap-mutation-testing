@@ -56,6 +56,7 @@ test("a pull request mutates only its changed lines, and survivors alone do not 
   assert.match(result.summary, /^## 🟡 Mutation testing: 50%\n/);
   const address = `https://github.com/me/repo/blob/${env.GITHUB_SHA}/${CLASS_FILE}#L22`;
   assert.ok(result.summary.includes(`[\`${CLASS_FILE}:22\`](${address})`), result.summary);
+  assert.ok(result.output.includes(`\n::warning file=${CLASS_FILE},line=22,title=ABAP mutation testing::`), result.output);
   assert.match(result.summary, /- ELSEIF amount >= 100\.\n\+ ELSEIF amount > 100\./);
 });
 
@@ -77,6 +78,7 @@ test("any other event mutates everything, since limits it", (t) => {
   const folder = copyOfFixture(t, "discount-gap");
   git(folder, "init", "--quiet");
   commitAll(folder, "first");
+  assert.doesNotMatch(action(t, folder, {}).output, /::warning/);
   assert.match(action(t, folder, {}).summary, /5 of 6 mutants detected, 1 survived/);
   assert.match(action(t, folder, { INPUT_SINCE: "main" }).summary, /no changed ABAP code/);
 });

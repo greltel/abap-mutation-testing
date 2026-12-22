@@ -51,6 +51,9 @@ The summary page of the run shows every class with its color, and the changes th
 
 All unit tests still passed with this change, so a test for exactly 100 is missing.
 
+In a pull request the same is also a note under the line in "Files changed". GitHub shows up to ten of them, the summary page
+always has all.
+
 ### Settings
 
 All of them are optional.
