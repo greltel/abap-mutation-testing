@@ -15,7 +15,10 @@ function repository(t: TestContext, files: Record<string, string>) {
 /** File names relative to the folder, with their rows. */
 function changedRows(folder: string, commit: string) {
   return Object.fromEntries(
-    [...changesSince(folder, commit)].map(([file, rows]) => [path.relative(folder, file), rows === "all" ? rows : [...rows]]),
+    [...changesSince(folder, commit)].map(([file, rows]) => [
+      path.relative(folder, file).replaceAll("\\", "/"),
+      rows === "all" ? rows : [...rows],
+    ]),
   );
 }
 

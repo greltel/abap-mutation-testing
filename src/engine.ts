@@ -126,7 +126,7 @@ async function inParallel<Worker, Item, Result>(
 ): Promise<Result[]> {
   const results = new Array<Result>(items.length);
   let next = 0;
-  await Promise.all(
+  const settled = await Promise.allSettled(
     workers.map(async (worker) => {
       while (next < items.length) {
         const index = next++;
@@ -139,6 +139,11 @@ async function inParallel<Worker, Item, Result>(
       }
     }),
   );
+  // Only now, so no worker still has a process running
+  const failure = settled.find((worker) => worker.status === "rejected");
+  if (failure !== undefined) {
+    throw failure.reason;
+  }
   return results;
 }
 
