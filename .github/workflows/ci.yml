@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -44,7 +43,24 @@ jobs:
 
       # The tests run the TypeScript sources, this runs what would be published
       - name: Run the built CLI on a fixture
-        run: node dist/cli.js test/fixtures/discount-covered
+        run: node dist/cli.js test/fixtures/discount-covered --threshold 100
 
       - name: Guard against changed source files
         run: git diff --exit-code
+
+  # Runs the Action like any other repository does: a pull request mutates what it changes,
+  # a push or a manual run mutates the whole fixture, where one of four mutants survives
+  action:
+    name: Run the Action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Mutation testing
+        uses: ./
+        with:
+          config: test/fixtures/action/abap_transpile.json
+          threshold: 75

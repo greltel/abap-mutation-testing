@@ -1,0 +1,13 @@
+{
+  "input_folder": "test/fixtures/discount-gap/src",
+  "output_folder": "output",
+  "libs": [
+    {
+      "url": "https://github.com/open-abap/open-abap-core",
+      "ref": "b76f0dd483b250152f13ee047311e08a1d290a7a"
+    }
+  ],
+  "options": {
+    "addCommonJS": true
+  }
+}
