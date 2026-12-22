@@ -18,6 +18,7 @@ function action(t: TestContext, folder: string, env: Record<string, string>) {
     env: {
       ...{ PATH, HOME, SystemRoot },
       ...{ INPUT_CONFIG: "", INPUT_SINCE: "", INPUT_THRESHOLD: "", GITHUB_BASE_REF: "", GITHUB_STEP_SUMMARY: summaryFile },
+      ...{ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "me/repo", GITHUB_SHA: "abc" },
       ...env,
     },
   });
@@ -51,8 +52,10 @@ test("a pull request mutates only its changed lines, and survivors alone do not 
   const { folder, env } = pullRequest(t, "amount >= 200.", "amount >= 100.");
   const result = action(t, folder, env);
   assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /2 mutants: 1 killed, 1 survived/);
-  assert.match(result.summary, /^## Mutation testing: 50%\n/);
+  assert.match(result.output, /1 of 2 mutants detected, 1 survived/);
+  assert.match(result.summary, /^## 🟡 Mutation testing: 50%\n/);
+  const address = `https://github.com/me/repo/blob/${env.GITHUB_SHA}/${CLASS_FILE}#L22`;
+  assert.ok(result.summary.includes(`[\`${CLASS_FILE}:22\`](${address})`), result.summary);
   assert.match(result.summary, /- ELSEIF amount >= 100\.\n\+ ELSEIF amount > 100\./);
 });
 
@@ -67,19 +70,20 @@ test("a pull request without a mutant succeeds", (t) => {
   const { folder, env } = pullRequest(t, "Order rebate", "Order discount");
   const result = action(t, folder, { ...env, INPUT_THRESHOLD: "100" });
   assert.equal(result.status, 0, result.output);
-  assert.match(result.summary, /No changed ABAP code/);
+  assert.match(result.summary, /no changed ABAP code/);
 });
 
 test("any other event mutates everything, since limits it", (t) => {
   const folder = copyOfFixture(t, "discount-gap");
   git(folder, "init", "--quiet");
   commitAll(folder, "first");
-  assert.match(action(t, folder, {}).summary, /4 mutants: 3 killed, 1 survived/);
-  assert.match(action(t, folder, { INPUT_SINCE: "main" }).summary, /No changed ABAP code/);
+  assert.match(action(t, folder, {}).summary, /3 of 4 mutants detected, 1 survived/);
+  assert.match(action(t, folder, { INPUT_SINCE: "main" }).summary, /no changed ABAP code/);
 });
 
 test("a problem stops the step with a message", (t) => {
   const result = action(t, temporaryFolder(t), { INPUT_CONFIG: "missing.json" });
   assert.equal(result.status, 2);
   assert.match(result.output, /missing\.json not found/);
+  assert.match(result.summary, /^## 🔴 Mutation testing could not run\n[^]*missing\.json not found/);
 });

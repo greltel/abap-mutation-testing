@@ -1,81 +1,132 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MutantStatus, MutationReport } from "../src/engine.ts";
-import { consoleReport } from "../src/report/console.ts";
-import { markdownSummary } from "../src/report/summary.ts";
-import { belowThreshold, percent } from "../src/report/text.ts";
+import type { MutantResult } from "../src/engine.ts";
+import { icon, percent } from "../src/report/common.ts";
+import { baselineText, consoleReport, Progress } from "../src/report/console.ts";
+import { markdownProblem, markdownSummary } from "../src/report/summary.ts";
+import { mutant } from "./helpers.ts";
 
-function report(score: number | undefined, ...statuses: MutantStatus[]): MutationReport {
-  const mutants = statuses.map((status, index) => ({
-    mutator: "comparison boundary",
-    file: "src/zcl_a.clas.abap",
-    row: index + 1,
-    column: 8,
-    original: ">",
-    replacement: ">=",
-    lineBefore: "    IF a > b.",
-    lineAfter: "    IF a >= b.",
-    status,
-  }));
-  return { mutants, score };
-}
+const share = (value: number | undefined) => ({ detected: 0, survived: 0, invalid: 0, share: value });
+const noLink = () => undefined;
+
+/** zcl_a: one of two detected, with two survivors on one line. zcl_long_name: all detected. */
+const MUTANTS: MutantResult[] = [
+  mutant({ className: "zcl_a", status: "killed", row: 1 }),
+  mutant({ className: "zcl_a", status: "timeout", row: 2 }),
+  mutant({ className: "zcl_a", status: "survived", row: 7, lineAfter: "    IF a >= b." }),
+  mutant({ className: "zcl_a", status: "survived", row: 7, lineAfter: "    IF a <= b." }),
+  mutant({ className: "zcl_long_name", status: "killed" }),
+  mutant({ className: "zcl_long_name", status: "compile error" }),
+];
 
 test("a percentage is rounded down, but not because of a rounding error", () => {
-  assert.equal(percent(0.849999), "84%");
-  assert.equal(percent(0.29), "29%");
-  assert.equal(percent(0.57), "57%");
-  assert.equal(percent(1), "100%");
+  assert.equal(percent(share(0.849999)), "84%");
+  assert.equal(percent(share(0.29)), "29%");
+  assert.equal(percent(share(1)), "100%");
+  assert.equal(percent(share(undefined)), "no score");
 });
 
-test("the threshold itself is enough, and no mutants are never below it", () => {
-  assert.equal(belowThreshold(report(0.8, "killed"), 80), false);
-  assert.equal(belowThreshold(report(0.7999, "killed"), 80), true);
-  assert.equal(belowThreshold(report(0, "survived"), undefined), false);
-  assert.equal(belowThreshold(report(undefined), 100), false);
+test("the color shows whether all, some or no changes were noticed", () => {
+  assert.deepEqual([1, 0.999, 0.001, 0, undefined].map((value) => icon(share(value))), ["🟢", "🟡", "🟡", "🔴", "⚪"]);
 });
 
-test("the console report shows the survivors and the score", () => {
+test("the start tells how much there is to do", () => {
+  const text = baselineText({ tests: 43, milliseconds: 1349, mutantsPerClass: new Map([["zcl_a", 30], ["zcl_b", 4]]) });
+  assert.equal(text, "43 tests pass in 1.3 s. Now with 34 mutants in 2 classes:");
+});
+
+test("progress is a line for each finished class", () => {
+  const mutantsPerClass = new Map([["zcl_a", 4], ["zcl_long_name", 2]]);
+  const progress = new Progress({ tests: 1, milliseconds: 1, mutantsPerClass }, () => 0);
+  // Several workers finish them in any order
+  const order = [0, 4, 1, 5, 2, 3];
+  assert.deepEqual(order.map((index) => progress.add(MUTANTS[index]!)), [
+    undefined,
+    undefined,
+    undefined,
+    "🟢 zcl_long_name  100%  1 of 1 mutants detected, 0 survived, 1 not valid ABAP",
+    undefined,
+    "🟡 zcl_a           50%  2 of 4 mutants detected, 2 survived",
+  ]);
+});
+
+test("a class that takes long gives a sign of life every half minute", () => {
+  let now = 0;
+  const progress = new Progress({ tests: 1, milliseconds: 1, mutantsPerClass: new Map([["zcl_a", 100]]) }, () => now);
+  const texts = [20_000, 31_000, 50_000, 62_000].map((time) => {
+    now = time;
+    return progress.add(MUTANTS[0]!);
+  });
+  assert.deepEqual(texts, [undefined, "   2 of 100 mutants tested", undefined, "   4 of 100 mutants tested"]);
+});
+
+test("the console report shows the survivors by line, and the result", () => {
   assert.equal(
-    consoleReport(report(0.6666, "killed", "survived", "timeout", "compile error"), 80),
+    consoleReport({ tests: 3, mutants: MUTANTS }, 80),
     [
-      "Survived, no test noticed these changes:",
       "",
-      "src/zcl_a.clas.abap:2",
-      "  - IF a > b.",
-      "  + IF a >= b.",
+      "--- Changes that no test noticed",
+      "src/zcl_a.clas.abap:7",
+      "    - IF a > b.",
+      "    + IF a >= b.",
+      "    + IF a <= b.",
       "",
-      "4 mutants: 1 killed, 1 timeout, 1 survived, 1 compile error",
-      "Score: 66%",
-      "The score is below the threshold of 80%.",
+      "--- Result",
+      "🟡 60%: 3 of 5 mutants detected, 2 survived, 1 not valid ABAP",
+      "❌ The score is below the threshold of 80%.",
+      "",
+      "🟢 all changes noticed   🟡 some not noticed   🔴 none noticed",
     ].join("\n"),
   );
-  assert.equal(consoleReport(report(1, "killed"), 80), "1 mutant: 1 killed, 0 survived\nScore: 100%");
-  assert.match(consoleReport(report(undefined), 80), /^No mutants/);
+  assert.doesNotMatch(consoleReport({ tests: 3, mutants: [MUTANTS[0]!] }, undefined), /no test noticed|threshold/);
+  assert.match(consoleReport({ tests: 0, mutants: [] }, 80), /^⚪ No mutants/);
 });
 
-test("the summary shows the same as Markdown", () => {
+test("the summary page has a table with the weakest class first, and links to the code", () => {
+  const summary = markdownSummary({ tests: 3, mutants: MUTANTS.toReversed() }, 60, (file, row) => `https://host/${file}#L${row}`);
   assert.equal(
-    markdownSummary(report(0.5, "killed", "survived"), 80),
+    summary,
     [
-      "## Mutation testing: 50%",
+      "## 🟡 Mutation testing: 60%",
       "",
-      "2 mutants: 1 killed, 1 survived",
+      "**3 of 5 mutants detected, 2 survived, 1 not valid ABAP**, with 3 unit tests.",
       "",
-      "**The score is below the threshold of 80%.**",
+      "**✅ The score reaches the threshold of 60%.**",
       "",
-      "### Survived",
+      "| | Class | Score | Detected | Survived |",
+      "| --- | --- | --- | --- | --- |",
+      "| 🟡 | `zcl_a` | 50% | 2/4 | 2 |",
+      "| 🟢 | `zcl_long_name` | 100% | 1/1 |  |",
       "",
-      "No test noticed these changes:",
+      "🟢 all changes noticed &nbsp; 🟡 some not noticed &nbsp; 🔴 none noticed",
       "",
-      "`src/zcl_a.clas.abap`, line 2",
+      "### Changes that no test noticed",
+      "",
+      "Every `+` line is one change. All unit tests still passed with it.",
+      "",
+      "<details open><summary><code>zcl_a</code>: 2 survived</summary>",
+      "",
+      "[`src/zcl_a.clas.abap:7`](https://host/src/zcl_a.clas.abap#L7)",
       "",
       "````diff",
       "- IF a > b.",
+      "+ IF a <= b.",
       "+ IF a >= b.",
       "````",
       "",
+      "</details>",
+      "",
     ].join("\n"),
   );
-  assert.doesNotMatch(markdownSummary(report(1, "killed"), 80), /Survived/);
-  assert.match(markdownSummary(report(undefined), 80), /No changed ABAP code/);
+});
+
+test("many survivors are folded on the summary page", () => {
+  const mutants = Array.from({ length: 11 }, (_, index) => mutant({ status: "survived", row: index + 1 }));
+  assert.match(markdownSummary({ tests: 1, mutants }, undefined, noLink), /<details><summary>/);
+  assert.match(markdownSummary({ tests: 1, mutants: mutants.slice(1) }, undefined, noLink), /<details open><summary>/);
+});
+
+test("the summary page also explains when there was nothing to do, or a problem", () => {
+  assert.match(markdownSummary({ tests: 0, mutants: [] }, 80, noLink), /^## ⚪ Mutation testing\n\nNo mutants/);
+  assert.match(markdownProblem("a\nb"), /^## 🔴 Mutation testing could not run\n\n````text\na\nb\n````\n$/);
 });

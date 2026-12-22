@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { readConfig } from "./config.ts";
 import type { Changes } from "./diff.ts";
@@ -12,6 +13,8 @@ import { ProjectTranspiler, type TranspilerOptions } from "./transpile.ts";
 export type MutantStatus = "killed" | "timeout" | "survived" | "compile error";
 
 export interface MutantResult extends Mutation {
+  /** The global class, also for a mutant in one of its local classes. */
+  className: string;
   /** Relative to the project folder, with forward slashes. */
   file: string;
   /** The whole line, before and after the mutation. */
@@ -21,9 +24,16 @@ export interface MutantResult extends Mutation {
 }
 
 export interface MutationReport {
+  /** How many unit tests ran for each mutant, 0 if there was nothing to mutate. */
+  tests: number;
   mutants: MutantResult[];
-  /** Share of the valid mutants the tests detected, 0 to 1. Undefined if there were none. */
-  score: number | undefined;
+}
+
+/** The unit tests passed without mutants, now the mutants follow. */
+export interface Baseline {
+  tests: number;
+  milliseconds: number;
+  mutantsPerClass: ReadonlyMap<string, number>;
 }
 
 export interface EngineOptions {
@@ -33,8 +43,10 @@ export interface EngineOptions {
   changes?: Changes | undefined;
   /** Where fetched libraries are kept, by default inside the work folder. */
   cacheFolder?: string | undefined;
-  onBaseline?: (tests: number, milliseconds: number, mutants: number) => void;
-  onMutant?: (status: MutantStatus) => void;
+  /** How many mutants to test at the same time, by default one for each processor core. */
+  workers?: number | undefined;
+  onBaseline?: (baseline: Baseline) => void;
+  onMutant?: (mutant: MutantResult) => void;
 }
 
 /** Everything the tool writes goes into this folder of the project. */
@@ -56,39 +68,78 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
   const files = readProjectFiles(projectFolder, config);
   const candidates = files.filter((file) => isMutable(file) && changedRows(file, options.changes) !== undefined);
   if (candidates.length === 0) {
-    return { mutants: [], score: undefined };
+    return { tests: 0, mutants: [] };
   }
 
   const workFolder = createWorkFolder(projectFolder);
   const registry = buildRegistry(files, projectFolder, config, options.cacheFolder ?? path.join(workFolder, "libs"));
   const outputFolder = path.join(workFolder, "out");
+  fs.rmSync(outputFolder, { recursive: true, force: true });
+  const workerFolder = (worker: number) => path.join(outputFolder, String(worker));
   const transpiler = await ProjectTranspiler.create(
     registry,
-    withSetupFrom(path.resolve(projectFolder, config.outputFolder), outputFolder, config.options),
+    withSetupFrom(path.resolve(projectFolder, config.outputFolder), workerFolder(1), config.options),
   );
   const mutants = candidates.flatMap((file) => findMutants(transpiler, file, options.changes));
   if (mutants.length === 0) {
-    return { mutants: [], score: undefined };
+    return { tests: 0, mutants: [] };
   }
 
-  const runner = new TestRunner(outputFolder, projectFolder);
-  runner.write(transpiler.files);
-  const baseline = await runBaseline(runner);
-  options.onBaseline?.(baseline.tests, baseline.milliseconds, mutants.length);
+  const createRunner = (worker: number): TestRunner => {
+    const runner = new TestRunner(workerFolder(worker), projectFolder);
+    runner.write(transpiler.files);
+    return runner;
+  };
+  const firstRunner = createRunner(1);
+  const baseline = await runBaseline(firstRunner);
+  const perClass = Map.groupBy(mutants, ({ file }) => classNameOf(file));
+  options.onBaseline?.({ ...baseline, mutantsPerClass: new Map([...perClass].map(([name, all]) => [name, all.length])) });
 
   const timeout = Math.max(MINIMUM_TIMEOUT, baseline.milliseconds * TIMEOUT_FACTOR);
-  const results: MutantResult[] = [];
-  for (const mutant of mutants) {
-    const result = await testMutant(transpiler, runner, projectFolder, mutant, timeout);
-    options.onMutant?.(result.status);
-    results.push(result);
+  const workers = Math.min(options.workers ?? os.availableParallelism(), mutants.length);
+  const runners = [firstRunner];
+  while (runners.length < workers) {
+    runners.push(createRunner(runners.length + 1));
   }
-  return { mutants: results, score: score(results) };
+  const results = await inParallel(runners, mutants, async (runner, mutant) => {
+    const result = await testMutant(transpiler, runner, projectFolder, mutant, timeout);
+    options.onMutant?.(result);
+    return result;
+  });
+  return { tests: baseline.tests, mutants: results };
+}
+
+/** Every worker takes the next item as soon as it is free. The results keep the order of the items. */
+async function inParallel<Worker, Item, Result>(
+  workers: readonly Worker[],
+  items: readonly Item[],
+  action: (worker: Worker, item: Item) => Promise<Result>,
+): Promise<Result[]> {
+  const results = new Array<Result>(items.length);
+  let next = 0;
+  await Promise.all(
+    workers.map(async (worker) => {
+      while (next < items.length) {
+        const index = next++;
+        try {
+          results[index] = await action(worker, items[index]!);
+        } catch (error) {
+          next = items.length; // the other workers stop too
+          throw error;
+        }
+      }
+    }),
+  );
+  return results;
 }
 
 /** A global class and its local classes, which often hold most of the logic. */
 function isMutable(file: SourceFile): boolean {
   return /\.clas(\.locals_(def|imp))?\.abap$/i.test(file.filename);
+}
+
+function classNameOf(file: SourceFile): string {
+  return file.filename.split(".")[0]!.toLowerCase();
 }
 
 /** The rows of a file that may be mutated, or undefined if it did not change. */
@@ -153,6 +204,7 @@ async function testMutant(
   const lineOf = (text: string) => text.split("\n")[mutation.row - 1]!.trimEnd();
   const result = (status: MutantStatus): MutantResult => ({
     ...mutation,
+    className: classNameOf(file),
     file: path.relative(projectFolder, file.path).replaceAll("\\", "/"),
     lineBefore: lineOf(file.source),
     lineAfter: lineOf(source),
@@ -171,11 +223,4 @@ async function testMutant(
     const changed = new Set(transpiled.files.map((generated) => generated.path));
     runner.write(transpiler.files.filter((original) => changed.has(original.path)));
   }
-}
-
-function score(mutants: readonly MutantResult[]): number | undefined {
-  const count = (...statuses: MutantStatus[]) => mutants.filter((mutant) => statuses.includes(mutant.status)).length;
-  const detected = count("killed", "timeout");
-  const valid = detected + count("survived");
-  return valid === 0 ? undefined : detected / valid;
 }

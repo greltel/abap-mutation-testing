@@ -4,6 +4,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { type ABAPFile, ABAPObject, MemoryFile, Registry } from "@abaplint/core";
 import { readConfig } from "../src/config.ts";
+import type { MutantResult } from "../src/engine.ts";
 import { resolveLibrary } from "../src/libs.ts";
 import { applyMutation, findMutations, type Mutator } from "../src/mutators/mutator.ts";
 
@@ -96,4 +97,21 @@ export function mutatedLines(mutator: Mutator, ...statements: string[]): string[
   return findMutations(file, [mutator]).map(
     (mutation) => applyMutation(source, mutation).split("\n")[mutation.row - 1]!,
   );
+}
+
+/** A mutant for tests of the reports, `IF a > b.` with another operator. */
+export function mutant(values: Partial<MutantResult> & Pick<MutantResult, "status">): MutantResult {
+  const className = values.className ?? "zcl_a";
+  return {
+    mutator: "comparison boundary",
+    className,
+    file: `src/${className}.clas.abap`,
+    row: 1,
+    column: 10,
+    original: ">",
+    replacement: ">=",
+    lineBefore: "    IF a > b.",
+    lineAfter: "    IF a >= b.",
+    ...values,
+  };
 }

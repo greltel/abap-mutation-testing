@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Changes } from "../src/diff.ts";
 import { type EngineOptions, runMutationTesting, WORK_FOLDER } from "../src/engine.ts";
+import { scoreOf } from "../src/score.ts";
 import { copyOfFixture, fixture, LIBRARY_CACHE, writeFiles } from "./helpers.ts";
 
 const CLASS_FILE = "src/zcl_discount.clas.abap";
@@ -26,7 +27,7 @@ async function runFolder(folder: string, options: EngineOptions = {}) {
   const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, ...options });
   assert.deepEqual(snapshot(folder), before, "the project must not change on disk");
   return {
-    score: report.score,
+    score: scoreOf(report.mutants).share,
     mutants: report.mutants.map((mutant) => `${mutant.row} ${mutant.original} ${mutant.replacement} ${mutant.status}`),
   };
 }
@@ -55,17 +56,40 @@ test("the two discount fixtures differ only in their unit tests", () => {
 test("a survivor is reported with its file and line", async () => {
   const report = await runMutationTesting(fixture("discount-gap"), { cacheFolder: LIBRARY_CACHE });
   const survivor = report.mutants.find((mutant) => mutant.status === "survived");
+  assert.equal(report.tests, 3);
+  assert.equal(survivor?.className, "zcl_discount");
   assert.equal(survivor?.file, CLASS_FILE);
   assert.equal(survivor?.lineBefore, "    ELSEIF amount >= 100.");
   assert.equal(survivor?.lineAfter, "    ELSEIF amount > 100.");
 });
 
-test("the last mutant does not stay in the output folder", async (t) => {
+test("several workers give the same result in the same order, and leave no mutant behind", async (t) => {
   const folder = copyOfFixture(t, "discount-gap");
-  await runFolder(folder);
-  const output = path.join(folder, WORK_FOLDER, "out", "zcl_discount.clas.mjs");
-  const comparisons = fs.readFileSync(output, "utf8").match(/abap\.compare\.\w+/g);
-  assert.deepEqual(comparisons, ["abap.compare.ge", "abap.compare.ge"]);
+  const progress: string[] = [];
+  const alone = await runFolder(folder, { workers: 1 });
+  const together = await runFolder(folder, { workers: 3, onMutant: ({ status }) => progress.push(status) });
+  assert.deepEqual(together, alone);
+  assert.deepEqual(progress.sort(), ["killed", "killed", "killed", "survived"]);
+
+  const output = path.join(folder, WORK_FOLDER, "out");
+  assert.deepEqual(fs.readdirSync(output).sort(), ["1", "2", "3"]);
+  for (const worker of ["1", "2", "3"]) {
+    const code = fs.readFileSync(path.join(output, worker, "zcl_discount.clas.mjs"), "utf8");
+    assert.deepEqual(code.match(/abap\.compare\.\w+/g), ["abap.compare.ge", "abap.compare.ge"]);
+  }
+});
+
+test("there are never more workers than mutants", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  await runFolder(folder, { workers: 64 });
+  assert.equal(fs.readdirSync(path.join(folder, WORK_FOLDER, "out")).length, 4);
+});
+
+test("an error in one worker ends the run", async (t) => {
+  const onMutant = () => {
+    throw new Error("broken");
+  };
+  await assert.rejects(runFolder(copyOfFixture(t, "discount-gap"), { workers: 2, onMutant }), /broken/);
 });
 
 test("the work folder ignores itself", async (t) => {
@@ -122,7 +146,10 @@ test("local classes are mutated like the global class, and share its tests", asy
     ].join("\n"),
   });
   const expected = ["7 >= > killed", "7 >= > survived", "7 >= < killed", "7 >= < killed"];
-  assert.deepEqual((await runFolder(folder)).mutants, expected);
+  const perClass: [string, number][] = [];
+  const options: EngineOptions = { onBaseline: ({ mutantsPerClass }) => perClass.push(...mutantsPerClass) };
+  assert.deepEqual((await runFolder(folder, options)).mutants, expected);
+  assert.deepEqual(perClass, [["zcl_discount", 4]]);
 
   const changes: Changes = new Map([[path.join(folder, TEST_FILE), new Set<number>()]]);
   assert.deepEqual((await runFolder(folder, { changes })).mutants, expected);
@@ -161,7 +188,7 @@ test("the setup script runs from its own place", async (t) => {
     "scripts/name.mjs": 'export const name = "result.txt";',
   });
   const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE });
-  assert.equal(report.score, 0.75);
+  assert.equal(scoreOf(report.mutants).share, 0.75);
   assert.equal(fs.readFileSync(path.join(folder, "scripts", "result.txt"), "utf8"), "objecttruetrue");
 
   fs.rmSync(path.join(folder, "scripts", "setup.mjs"));

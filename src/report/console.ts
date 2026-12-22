@@ -1,32 +1,69 @@
-import type { MutantStatus, MutationReport } from "../engine.ts";
-import { belowThreshold, countText, percent } from "./text.ts";
+import type { Baseline, MutantResult, MutationReport } from "../engine.ts";
+import { scoreOf } from "../score.ts";
+import { countText, icon, LEGEND, NOTHING_TO_DO, percent, survivingLines, thresholdText } from "./common.ts";
 
-/** One character for each mutant while the run is going on. */
-export const PROGRESS: Record<MutantStatus, string> = {
-  killed: ".",
-  timeout: "T",
-  survived: "S",
-  "compile error": "-",
-};
+const QUIET_MILLISECONDS = 30_000;
 
-export function consoleReport(report: MutationReport, threshold: number | undefined): string {
-  if (report.mutants.length === 0) {
-    return "No mutants: there is no changed ABAP code to mutate, or none that a mutator applies to.";
+export function baselineText({ tests, milliseconds, mutantsPerClass }: Baseline): string {
+  const mutants = [...mutantsPerClass.values()].reduce((sum, count) => sum + count, 0);
+  const seconds = (milliseconds / 1000).toFixed(1);
+  const classes = mutantsPerClass.size === 1 ? "1 class" : `${mutantsPerClass.size} classes`;
+  return `${tests} tests pass in ${seconds} s. Now with ${mutants} mutants in ${classes}:`;
+}
+
+/** Tells what to print while the mutants are tested: a line for each finished class, and a sign of life in between. */
+export class Progress {
+  private readonly mutantsPerClass: ReadonlyMap<string, number>;
+  private readonly total: number;
+  private readonly width: number;
+  private readonly now: () => number;
+  private readonly tested: MutantResult[] = [];
+  private lastText: number;
+
+  constructor({ mutantsPerClass }: Baseline, now: () => number = Date.now) {
+    this.mutantsPerClass = mutantsPerClass;
+    this.total = [...mutantsPerClass.values()].reduce((sum, count) => sum + count, 0);
+    this.width = Math.max(...[...mutantsPerClass.keys()].map((name) => name.length));
+    this.now = now;
+    this.lastText = now();
   }
-  const survivors = report.mutants.filter((mutant) => mutant.status === "survived");
+
+  add(mutant: MutantResult): string | undefined {
+    this.tested.push(mutant);
+    const ofClass = this.tested.filter(({ className }) => className === mutant.className);
+    let text: string | undefined;
+    if (ofClass.length === this.mutantsPerClass.get(mutant.className)) {
+      const score = scoreOf(ofClass);
+      text = `${icon(score)} ${mutant.className.padEnd(this.width)}  ${percent(score).padStart(4)}  ${countText(score)}`;
+    } else if (this.now() - this.lastText >= QUIET_MILLISECONDS) {
+      text = `   ${this.tested.length} of ${this.total} mutants tested`;
+    }
+    if (text !== undefined) {
+      this.lastText = this.now();
+    }
+    return text;
+  }
+}
+
+/** GitHub hides empty lines in the log of an Action, so the text must be readable without them. */
+export function consoleReport({ mutants }: MutationReport, threshold: number | undefined): string {
+  if (mutants.length === 0) {
+    return `⚪ ${NOTHING_TO_DO}`;
+  }
   const lines: string[] = [];
-  if (survivors.length > 0) {
-    lines.push("Survived, no test noticed these changes:", "");
-    for (const mutant of survivors) {
-      lines.push(`${mutant.file}:${mutant.row}`, `  - ${mutant.lineBefore.trim()}`, `  + ${mutant.lineAfter.trim()}`, "");
+  const surviving = survivingLines(mutants);
+  if (surviving.length > 0) {
+    lines.push("", "--- Changes that no test noticed");
+    for (const { file, row, before, after } of surviving) {
+      lines.push(`${file}:${row}`, `    - ${before}`, ...after.map((line) => `    + ${line}`));
     }
   }
-  lines.push(countText(report));
-  if (report.score !== undefined) {
-    lines.push(`Score: ${percent(report.score)}`);
+  const score = scoreOf(mutants);
+  lines.push("", "--- Result", `${icon(score)} ${percent(score)}: ${countText(score)}`);
+  const verdict = thresholdText(score, threshold);
+  if (verdict !== undefined) {
+    lines.push(verdict);
   }
-  if (belowThreshold(report, threshold)) {
-    lines.push(`The score is below the threshold of ${threshold}%.`);
-  }
+  lines.push("", LEGEND.join("   "));
   return lines.join("\n");
 }

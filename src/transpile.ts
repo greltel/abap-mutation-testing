@@ -46,7 +46,7 @@ export class ProjectTranspiler {
   static async create(registry: abaplint.IRegistry, options: TranspilerOptions): Promise<ProjectTranspiler> {
     let output: IOutput;
     try {
-      output = await new Transpiler(options).run(registry);
+      output = await withoutSkipWarnings(() => new Transpiler(options).run(registry));
     } catch (error) {
       throw new UserError(`The project does not transpile:\n${(error as Error).message}`);
     }
@@ -129,5 +129,20 @@ export class ProjectTranspiler {
       throw new Error(`Not an ABAP source file of the project: ${filename}`);
     }
     return object;
+  }
+}
+
+/** The transpiler warns about each object type it skips, for example domains. No unit test needs them. */
+async function withoutSkipWarnings<T>(action: () => Promise<T>): Promise<T> {
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    if (!String(args[0]).startsWith("Warning: Unsupported object type ")) {
+      warn(...args);
+    }
+  };
+  try {
+    return await action();
+  } finally {
+    console.warn = warn;
   }
 }

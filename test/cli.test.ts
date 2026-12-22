@@ -16,12 +16,30 @@ test("the exit code tells whether the threshold is reached", (t) => {
 
   const reached = cli(folder, "--threshold", "75");
   assert.equal(reached.status, 0);
-  assert.match(reached.stdout, /^3 tests pass in .*, now with 4 mutants:\n\.\.S\.\n\nSurvived/m);
-  assert.match(reached.stdout, /4 mutants: 3 killed, 1 survived\nScore: 75%\n$/);
+  assert.equal(reached.stderr, "");
+  assert.equal(
+    reached.stdout.replace(/in \d+\.\d s/, "in 0.5 s"),
+    [
+      "3 tests pass in 0.5 s. Now with 4 mutants in 1 class:",
+      "🟡 zcl_discount   75%  3 of 4 mutants detected, 1 survived",
+      "",
+      "--- Changes that no test noticed",
+      "src/zcl_discount.clas.abap:22",
+      "    - ELSEIF amount >= 100.",
+      "    + ELSEIF amount > 100.",
+      "",
+      "--- Result",
+      "🟡 75%: 3 of 4 mutants detected, 1 survived",
+      "✅ The score reaches the threshold of 75%.",
+      "",
+      "🟢 all changes noticed   🟡 some not noticed   🔴 none noticed",
+      "",
+    ].join("\n"),
+  );
 
   const missed = cli(folder, "--threshold", "76");
   assert.equal(missed.status, 1);
-  assert.match(missed.stdout, /below the threshold of 76%/);
+  assert.match(missed.stdout, /❌ The score is below the threshold of 76%/);
 });
 
 test("--since without changes has nothing to do", (t) => {
@@ -29,7 +47,7 @@ test("--since without changes has nothing to do", (t) => {
   git(folder, "init", "--quiet");
   commitAll(folder, "first");
   const result = cli(folder, "--since", "main", "--threshold", "100");
-  assert.equal(result.stdout.split("\n")[0], "No mutants: there is no changed ABAP code to mutate, or none that a mutator applies to.");
+  assert.match(result.stdout, /^⚪ No mutants: there is no changed ABAP code to mutate[^\n]*\n$/);
   assert.equal(result.status, 0);
 });
 

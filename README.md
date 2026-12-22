@@ -36,14 +36,20 @@ That is all. It reads the `abap_transpile.json` you already have.
 - **A pull request** mutates only the lines it changes. If it changes the tests of a class, the whole class is mutated.
 - **A manual run** (Actions, Mutation testing, Run workflow) mutates everything.
 
-The survivors are on the summary page of the run:
+The summary page of the run shows every class with its color, and the changes that no test noticed:
+
+| | Class | Score | Detected | Survived |
+| --- | --- | --- | --- | --- |
+| 🟡 | `zcl_discount` | 75% | 3/4 | 1 |
+
+🟢 all changes noticed &nbsp; 🟡 some not noticed &nbsp; 🔴 none noticed
 
 ```diff
 - ELSEIF amount >= 100.
 + ELSEIF amount > 100.
 ```
 
-No test noticed this change, so a test for exactly 100 is missing.
+All unit tests still passed with this change, so a test for exactly 100 is missing.
 
 ### Settings
 
@@ -85,7 +91,8 @@ A mutant that is not valid ABAP does not count.
 Not every survivor is a missing test. Some changes make no difference to the result, for example cutting a text to its own
 length. There is no way to mark these yet, so a threshold of 100 is rarely useful.
 
-Every mutant runs all unit tests, so the time is about the number of mutants times the time of one test run.
+Every mutant runs all unit tests, with one mutant on each processor core at the same time.
+A pull request is faster than a manual run, because only its changes are mutated.
 
 ## On your own machine
 
