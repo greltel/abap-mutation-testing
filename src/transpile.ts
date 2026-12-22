@@ -5,6 +5,7 @@ import type { IOutput, IOutputFile, ITranspilerOptions } from "@abaplint/transpi
 // and the reason why the abaplint versions are pinned exactly.
 import { HandleABAP } from "@abaplint/transpiler/build/src/handlers/handle_abap.js";
 import { UniqueIdentifier } from "@abaplint/transpiler/build/src/unique_identifier.js";
+import { UserError } from "./errors.ts";
 
 export type TranspilerOptions = ITranspilerOptions;
 
@@ -41,9 +42,14 @@ export class ProjectTranspiler {
     ];
   }
 
-  /** Runs the full transpile. Throws if the project itself does not transpile. */
+  /** Runs the full transpile. */
   static async create(registry: abaplint.IRegistry, options: TranspilerOptions): Promise<ProjectTranspiler> {
-    const output = await new Transpiler(options).run(registry);
+    let output: IOutput;
+    try {
+      output = await new Transpiler(options).run(registry);
+    } catch (error) {
+      throw new UserError(`The project does not transpile:\n${(error as Error).message}`);
+    }
     // run() puts the previous configuration back on the registry. Single objects must be parsed
     // with the same configuration as in the full run, so install it again.
     registry.setConfig(new abaplint.Config(JSON.stringify(transpilerConfig)));
@@ -70,15 +76,18 @@ export class ProjectTranspiler {
     if (original === undefined) {
       throw new Error(`File not found in the project: ${filename}`);
     }
+    const object = this.objectOf(filename);
     this.registry.updateFile(new abaplint.MemoryFile(original.getFilename(), source));
     try {
       this.registry.parse();
-      const object = this.objectOf(filename);
       const errors = this.findErrors(object);
       if (errors.length > 0) {
         return { valid: false, errors };
       }
       return { valid: true, files: this.transpileObject(object) };
+    } catch (error) {
+      // Some statements only turn out to be unsupported while their JavaScript is generated
+      return { valid: false, errors: [(error as Error).message] };
     } finally {
       this.registry.updateFile(original);
     }

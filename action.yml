@@ -1,0 +1,47 @@
+name: ABAP Mutation Testing
+description: Shows which changes to your ABAP code your off-stack unit tests do not notice
+author: George Drakos
+branding:
+  icon: target
+  color: blue
+
+inputs:
+  threshold:
+    description: Fail below this score, a number from 0 to 100. By default survivors never fail the job.
+    required: false
+  since:
+    description: Mutate only lines changed since this branch, tag or commit. By default a pull request is compared with its target branch, and any other event mutates everything.
+    required: false
+  config:
+    description: Configuration of abap_transpile, by default abap_transpile.json
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@v7
+      with:
+        node-version: '22'
+        package-manager-cache: false
+
+    - name: Install abap-mutation
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+    # The setup script of the project, or a library in node_modules, can need them
+    - name: Install the packages of the project
+      shell: bash
+      run: |
+        if [ -f package.json ] && [ ! -d node_modules ]; then
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund --no-package-lock; fi
+        fi
+
+    - name: Run mutation testing
+      shell: bash
+      env:
+        INPUT_THRESHOLD: ${{ inputs.threshold }}
+        INPUT_SINCE: ${{ inputs.since }}
+        INPUT_CONFIG: ${{ inputs.config }}
+      run: node "$GITHUB_ACTION_PATH/src/action.ts"

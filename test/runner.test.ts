@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { test, type TestContext } from "node:test";
 import { TestRunner } from "../src/runner.ts";
 import { temporaryFolder } from "./helpers.ts";
@@ -26,4 +27,16 @@ test("an endless loop is stopped at the time limit", async (t) => {
   const run = await runScript(t, "while (true) {}", 500);
   assert.equal(run.status, "timeout");
   assert.ok(run.milliseconds < 5_000);
+});
+
+test("generated code finds the runtime, also in a project that has none", async (t) => {
+  const folder = temporaryFolder(t);
+  const code = "import runtime from '@abaplint/runtime'; console.log(typeof runtime.ABAP, import.meta.resolve('@abaplint/runtime'))";
+  const runner = new TestRunner(`${folder}/out`, folder);
+  runner.write([{ path: "index.mjs", code }]);
+  const run = await runner.run(10_000);
+  assert.match(run.output, /^function /);
+  // The second start removes the link, and must not remove what it points to
+  assert.equal(new TestRunner(`${folder}/out`, folder) instanceof TestRunner, true);
+  assert.ok(fs.existsSync(new URL(import.meta.resolve("@abaplint/runtime"))));
 });

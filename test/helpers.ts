@@ -1,10 +1,13 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { type ABAPFile, ABAPObject, MemoryFile, Registry } from "@abaplint/core";
+import { readConfig } from "../src/config.ts";
+import { resolveLibrary } from "../src/libs.ts";
+import { applyMutation, findMutations, type Mutator } from "../src/mutators/mutator.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-
 const CACHE = path.join(ROOT, ".cache");
 
 /** Shared by all tests, so the library of the fixtures is fetched once. */
@@ -14,27 +17,64 @@ export function fixture(name: string): string {
   return path.join(ROOT, "test", "fixtures", name);
 }
 
-/**
- * Creates a folder with the given files, and deletes it after the test.
- * It is inside the repo, because transpiled code must find @abaplint/runtime in a parent folder.
- */
+/** Creates a folder with the given files, and deletes it after the test. */
 export function temporaryFolder(t: TestContext, files: Record<string, string> = {}): string {
   fs.mkdirSync(CACHE, { recursive: true });
   const folder = fs.mkdtempSync(path.join(CACHE, "test-"));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  writeFiles(folder, files);
+  return folder;
+}
+
+export function writeFiles(folder: string, files: Record<string, string>): void {
   for (const [name, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
     fs.writeFileSync(path.join(folder, name), content);
   }
+}
+
+/**
+ * Copies a fixture into a temporary folder, without what an earlier run left in it.
+ * The copy uses the library from the cache as a local folder, so it needs no network.
+ */
+export function copyOfFixture(t: TestContext, name: string, settings: object = {}): string {
+  const folder = temporaryFolder(t);
+  fs.cpSync(fixture(name), folder, { recursive: true, filter: (file) => !file.includes(".abap-mutation") });
+  const library = resolveLibrary(readConfig(folder).libs[0]!, folder, LIBRARY_CACHE);
+  const configFile = path.join(folder, "abap_transpile.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  const libs = [{ folder: path.relative(folder, library) }];
+  fs.writeFileSync(configFile, JSON.stringify({ ...config, libs, ...settings }));
   return folder;
+}
+
+/** Runs git with a fixed author, and independent of the configuration of the machine. */
+export function git(folder: string, ...args: string[]): string {
+  const config = ["user.name=test", "user.email=test@example.com", "commit.gpgsign=false", "init.defaultBranch=main"];
+  return execFileSync("git", [...config.flatMap((setting) => ["-c", setting]), ...args], {
+    cwd: folder,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+/** Commits everything in the folder and returns the commit id. */
+export function commitAll(folder: string, message: string): string {
+  git(folder, "add", "--all");
+  git(folder, "commit", "--quiet", "--message", message);
+  return git(folder, "rev-parse", "HEAD");
 }
 
 /** Wraps statements in a method of a class and parses it. */
 export function parseMethod(...statements: string[]): { file: ABAPFile; source: string } {
+  return parseClass("    METHODS run IMPORTING a TYPE i b TYPE i.", statements);
+}
+
+export function parseClass(definition: string, statements: string[]): { file: ABAPFile; source: string } {
   const source = [
     "CLASS zcl_test DEFINITION PUBLIC.",
     "  PUBLIC SECTION.",
-    "    METHODS run IMPORTING a TYPE i b TYPE i.",
+    definition,
     "ENDCLASS.",
     "CLASS zcl_test IMPLEMENTATION.",
     "  METHOD run.",
@@ -42,7 +82,18 @@ export function parseMethod(...statements: string[]): { file: ABAPFile; source: 
     "  ENDMETHOD.",
     "ENDCLASS.",
   ].join("\n");
-  const registry = new Registry().addFile(new MemoryFile("zcl_test.clas.abap", source)).parse();
-  const [file] = (registry.getObject("CLAS", "ZCL_TEST") as ABAPObject).getABAPFiles();
-  return { file: file!, source };
+  return { file: parse("zcl_test.clas.abap", source), source };
+}
+
+export function parse(filename: string, source: string): ABAPFile {
+  const registry = new Registry().addFile(new MemoryFile(filename, source)).parse();
+  return (registry.getFirstObject() as ABAPObject).getABAPFiles()[0]!;
+}
+
+/** Returns the changed line of every mutant one mutator makes from the statements of a method. */
+export function mutatedLines(mutator: Mutator, ...statements: string[]): string[] {
+  const { file, source } = parseMethod(...statements);
+  return findMutations(file, [mutator]).map(
+    (mutation) => applyMutation(source, mutation).split("\n")[mutation.row - 1]!,
+  );
 }

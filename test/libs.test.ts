@@ -1,22 +1,18 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { resolveLibrary } from "../src/libs.ts";
-import { temporaryFolder } from "./helpers.ts";
+import { commitAll, git, temporaryFolder, writeFiles } from "./helpers.ts";
 
 /** A local git repository that stands in for a library on GitHub. */
 function repository(t: TestContext) {
   const url = path.join(temporaryFolder(t), "library");
   fs.mkdirSync(url);
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: url, encoding: "utf8" }).trim();
-  git("init", "--quiet", "--initial-branch=main");
+  git(url, "init", "--quiet");
   const commit = (content: string): string => {
-    fs.writeFileSync(path.join(url, "file.txt"), content);
-    git("add", ".");
-    git("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", content);
-    return git("rev-parse", "HEAD");
+    writeFiles(url, { "file.txt": content });
+    return commitAll(url, content);
   };
   return { url, commit };
 }
@@ -47,7 +43,9 @@ test("a branch is fetched again, because it can move", (t) => {
 
 test("an existing local folder is used instead of the url", (t) => {
   const project = temporaryFolder(t, { "lib/file.txt": "local" });
-  assert.equal(resolveLibrary({ folder: "lib", url: "unused" }, project, "unused"), path.join(project, "lib"));
+  for (const folder of ["lib", "./lib", "/lib"]) {
+    assert.equal(resolveLibrary({ folder, url: "unused" }, project, "unused"), path.join(project, "lib"));
+  }
 });
 
 test("a library that cannot be fetched is an error and leaves nothing behind", (t) => {

@@ -3,8 +3,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { runMutationTesting, WORK_FOLDER } from "../src/engine.ts";
-import { fixture, LIBRARY_CACHE, temporaryFolder } from "./helpers.ts";
+import type { Changes } from "../src/diff.ts";
+import { type EngineOptions, runMutationTesting, WORK_FOLDER } from "../src/engine.ts";
+import { copyOfFixture, fixture, LIBRARY_CACHE, writeFiles } from "./helpers.ts";
+
+const CLASS_FILE = "src/zcl_discount.clas.abap";
+const TEST_FILE = "src/zcl_discount.clas.testclasses.abap";
 
 /** Path and hash of every file of a project, without what the tool itself writes. */
 function snapshot(folder: string): Record<string, string> {
@@ -17,10 +21,9 @@ function snapshot(folder: string): Record<string, string> {
   return Object.fromEntries(files.map((file) => [file, hash(file)]));
 }
 
-async function runFixture(name: string) {
-  const folder = fixture(name);
+async function runFolder(folder: string, options: EngineOptions = {}) {
   const before = snapshot(folder);
-  const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE });
+  const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, ...options });
   assert.deepEqual(snapshot(folder), before, "the project must not change on disk");
   return {
     score: report.score,
@@ -29,41 +32,151 @@ async function runFixture(name: string) {
 }
 
 test("without the boundary test one mutant survives", async () => {
-  assert.deepEqual(await runFixture("discount-gap"), {
-    mutants: ["20 >= > killed", "22 >= > survived"],
-    score: 0.5,
+  assert.deepEqual(await runFolder(fixture("discount-gap")), {
+    mutants: ["20 >= > killed", "20 >= < killed", "22 >= > survived", "22 >= < killed"],
+    score: 0.75,
   });
 });
 
 test("with the boundary test no mutant survives", async () => {
-  assert.deepEqual(await runFixture("discount-covered"), {
-    mutants: ["20 >= > killed", "22 >= > killed"],
+  assert.deepEqual(await runFolder(fixture("discount-covered")), {
+    mutants: ["20 >= > killed", "20 >= < killed", "22 >= > killed", "22 >= < killed"],
     score: 1,
   });
-});
-
-test("the last mutant does not stay in the output folder", async () => {
-  await runFixture("discount-gap");
-  const output = path.join(fixture("discount-gap"), WORK_FOLDER, "out", "zcl_discount.clas.mjs");
-  const comparisons = fs.readFileSync(output, "utf8").match(/abap\.compare\.\w+/g);
-  assert.deepEqual(comparisons, ["abap.compare.ge", "abap.compare.ge"]);
-});
-
-test("a project whose tests already fail is refused", async (t) => {
-  const folder = temporaryFolder(t);
-  fs.cpSync(fixture("discount-gap"), folder, { recursive: true, filter: (file) => !file.includes(WORK_FOLDER) });
-  const classFile = path.join(folder, "src", "zcl_discount.clas.abap");
-  fs.writeFileSync(classFile, fs.readFileSync(classFile, "utf8").replace("amount >= 1000.", "amount > 1000."));
-
-  await assert.rejects(
-    runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE }),
-    /do not pass without mutants \(failed\)[^]*given_1000_then_20_percent/i,
-  );
 });
 
 test("the two discount fixtures differ only in their unit tests", () => {
   const gap = snapshot(fixture("discount-gap"));
   const covered = snapshot(fixture("discount-covered"));
   const different = Object.keys(gap).filter((file) => gap[file] !== covered[file]);
-  assert.deepEqual(different, [path.join("src", "zcl_discount.clas.testclasses.abap")]);
+  assert.deepEqual(different, [path.normalize(TEST_FILE)]);
+});
+
+test("a survivor is reported with its file and line", async () => {
+  const report = await runMutationTesting(fixture("discount-gap"), { cacheFolder: LIBRARY_CACHE });
+  const survivor = report.mutants.find((mutant) => mutant.status === "survived");
+  assert.equal(survivor?.file, CLASS_FILE);
+  assert.equal(survivor?.lineBefore, "    ELSEIF amount >= 100.");
+  assert.equal(survivor?.lineAfter, "    ELSEIF amount > 100.");
+});
+
+test("the last mutant does not stay in the output folder", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  await runFolder(folder);
+  const output = path.join(folder, WORK_FOLDER, "out", "zcl_discount.clas.mjs");
+  const comparisons = fs.readFileSync(output, "utf8").match(/abap\.compare\.\w+/g);
+  assert.deepEqual(comparisons, ["abap.compare.ge", "abap.compare.ge"]);
+});
+
+test("the work folder ignores itself", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  await runFolder(folder);
+  assert.equal(fs.readFileSync(path.join(folder, WORK_FOLDER, ".gitignore"), "utf8"), "*\n");
+});
+
+test("only changed rows are mutated, or the whole class if its tests changed", async (t) => {
+  const folder = fs.realpathSync(copyOfFixture(t, "discount-gap"));
+  const changes = (file: string, rows: number[]): Changes => new Map([[path.join(folder, file), new Set(rows)]]);
+
+  const changedRow = await runFolder(folder, { changes: changes(CLASS_FILE, [5, 22]) });
+  assert.deepEqual(changedRow.mutants, ["22 >= > survived", "22 >= < killed"]);
+
+  const changedTest = await runFolder(folder, { changes: changes(TEST_FILE, []) });
+  assert.equal(changedTest.mutants.length, 4);
+
+  assert.deepEqual(await runFolder(folder, { changes: changes(CLASS_FILE, [5]) }), { mutants: [], score: undefined });
+  assert.deepEqual(await runFolder(folder, { changes: new Map() }), { mutants: [], score: undefined });
+});
+
+test("a mutant that never ends counts as detected", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  writeFiles(folder, {
+    [CLASS_FILE]: fs
+      .readFileSync(path.join(folder, CLASS_FILE), "utf8")
+      .replace("    IF amount >= 1000.", "    DATA(done) = abap_false.\n    WHILE done = abap_false.\n      done = abap_true.\n    ENDWHILE.\n    IF amount >= 1000."),
+  });
+  const row = 22;
+  const rows: Changes = new Map([[fs.realpathSync(path.join(folder, CLASS_FILE)), new Set([row])]]);
+  assert.deepEqual(await runFolder(folder, { changes: rows }), {
+    mutants: [`${row} abap_true abap_false timeout`],
+    score: 1,
+  });
+});
+
+test("local classes are mutated like the global class, and share its tests", async (t) => {
+  const folder = fs.realpathSync(copyOfFixture(t, "discount-gap"));
+  const local = "src/zcl_discount.clas.locals_imp.abap";
+  const source = fs.readFileSync(path.join(folder, CLASS_FILE), "utf8");
+  writeFiles(folder, {
+    [CLASS_FILE]: source.replace(/    " amount[^]*?ENDIF\./, "    result = lcl_scale=>percent( amount )."),
+    [local]: [
+      "CLASS lcl_scale DEFINITION.",
+      "  PUBLIC SECTION.",
+      "    CLASS-METHODS percent IMPORTING amount TYPE i RETURNING VALUE(result) TYPE i.",
+      "ENDCLASS.",
+      "CLASS lcl_scale IMPLEMENTATION.",
+      "  METHOD percent.",
+      "    result = COND #( WHEN amount >= 1000 THEN 20 WHEN amount >= 100 THEN 10 ).",
+      "  ENDMETHOD.",
+      "ENDCLASS.",
+    ].join("\n"),
+  });
+  const expected = ["7 >= > killed", "7 >= > survived", "7 >= < killed", "7 >= < killed"];
+  assert.deepEqual((await runFolder(folder)).mutants, expected);
+
+  const changes: Changes = new Map([[path.join(folder, TEST_FILE), new Set<number>()]]);
+  assert.deepEqual((await runFolder(folder, { changes })).mutants, expected);
+});
+
+test("a global test class is not mutated", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  writeFiles(folder, {
+    "src/zcl_double.clas.abap": [
+      "CLASS zcl_double DEFINITION PUBLIC FOR TESTING CREATE PUBLIC.",
+      "  PUBLIC SECTION.",
+      "    METHODS run RETURNING VALUE(result) TYPE abap_bool.",
+      "ENDCLASS.",
+      "CLASS zcl_double IMPLEMENTATION.",
+      "  METHOD run.",
+      "    result = abap_true.",
+      "  ENDMETHOD.",
+      "ENDCLASS.",
+    ].join("\n"),
+  });
+  assert.equal((await runFolder(folder)).mutants.length, 4);
+});
+
+test("the setup script runs from its own place", async (t) => {
+  // From output_folder, as for abap_transpile
+  const setup = { filename: "../scripts/setup.mjs", preFunction: "setup" };
+  const folder = copyOfFixture(t, "discount-gap", { output_folder: "output", options: { addCommonJS: true, setup } });
+  writeFiles(folder, {
+    "scripts/setup.mjs": [
+      'import fs from "node:fs";',
+      'import { name } from "./name.mjs";',
+      "export async function setup(abap, schemas, insert) {",
+      "  fs.writeFileSync(new URL(name, import.meta.url), typeof abap.Classes + Array.isArray(schemas.sqlite) + Array.isArray(insert));",
+      "}",
+    ].join("\n"),
+    "scripts/name.mjs": 'export const name = "result.txt";',
+  });
+  const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE });
+  assert.equal(report.score, 0.75);
+  assert.equal(fs.readFileSync(path.join(folder, "scripts", "result.txt"), "utf8"), "objecttruetrue");
+
+  fs.rmSync(path.join(folder, "scripts", "setup.mjs"));
+  await assert.rejects(runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE }), /Setup script not found: .*setup\.mjs/);
+});
+
+test("a project whose tests already fail is refused", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  const source = fs.readFileSync(path.join(folder, CLASS_FILE), "utf8");
+  writeFiles(folder, { [CLASS_FILE]: source.replace("amount >= 1000.", "amount > 1000.") });
+  await assert.rejects(runFolder(folder), /do not pass without mutants \(failed\)[^]*given_1000_then_20_percent/i);
+});
+
+test("a project without unit tests is refused", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  fs.rmSync(path.join(folder, TEST_FILE));
+  await assert.rejects(runFolder(folder), /no ABAP Unit tests/);
 });
