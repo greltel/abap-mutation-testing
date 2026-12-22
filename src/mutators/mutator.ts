@@ -1,5 +1,8 @@
 import { type ABAPFile, Expressions, Nodes, Statements, type Token, VirtualPosition } from "@abaplint/core";
 
+/** What the reader sees in place of a statement that was taken out. */
+export const REMOVED = "(statement removed)";
+
 /** Another text for one token, or a statement to take out. */
 export type Change = { token: Token; replacement: string } | { removed: Nodes.StatementNode };
 
@@ -81,7 +84,7 @@ function removal(source: string, statement: Nodes.StatementNode): Omit<Mutation,
     // The line breaks stay, so all other code keeps its row
     replacement: original.replace(/[^\r\n]/g, ""),
     before: statement.concatTokens(),
-    after: "(statement removed)",
+    after: REMOVED,
   };
 }
 

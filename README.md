@@ -1,12 +1,17 @@
 # abap-mutation-testing
 
-Mutation testing for ABAP Unit, off-stack. CLI and GitHub Action.
+**Would your ABAP Unit tests notice a bug?** This GitHub Action finds out. It makes one small change to your ABAP code, for
+example `>=` to `>`, and runs your unit tests. Then it takes the change back and makes the next one. All of this happens in
+memory, your ABAP files are never changed.
 
-It changes one small thing in your ABAP code, for example `>=` to `>`, and runs your unit tests.
-If they still pass, no test checks that behavior: the mutant *survived*.
+- If a test fails, your tests **noticed** the change. That is good.
+- If all tests still pass, they **missed** it. A real bug in that place could slip through too.
 
-The code runs without an SAP system, with [abaplint](https://github.com/abaplint/abaplint) and its
-[transpiler](https://github.com/abaplint/transpiler). Your ABAP files are never changed.
+This is called mutation testing, and each small change is a mutant. The score is the share of changes that your tests noticed.
+It is not code coverage: a line can be covered, and still nobody checks its result.
+
+It runs off-stack, without an SAP system, with [abaplint](https://github.com/abaplint/abaplint) and its
+[transpiler](https://github.com/abaplint/transpiler).
 
 ## Add it to your repository
 
@@ -33,14 +38,16 @@ jobs:
 
 That is all. It reads the `abap_transpile.json` you already have.
 
-- **A pull request** mutates only the lines it changes. If it changes the tests of a class, the whole class is mutated.
-- **A manual run** (Actions, Mutation testing, Run workflow) mutates everything.
+- **A pull request** checks only the lines it changes. If it changes the tests of a class, the whole class is checked.
+- **A manual run** (Actions, Mutation testing, Run workflow) checks everything.
 
-The summary page of the run shows every class with its color, and the changes that no test noticed:
+## Read the result
 
-| | Class | Score | Detected | Survived |
-| --- | --- | --- | --- | --- |
-| 🟡 | `zcl_discount` | 83% | 5/6 | 1 |
+The summary page of the run shows the score of each class it checked, and every change that no test noticed:
+
+| Result | Class | Score | Missed |
+| --- | --- | --- | --- |
+| 🟡 | `zcl_discount` | 83% | 1 of 6 |
 
 🟢 all changes noticed &nbsp; 🟡 some not noticed &nbsp; 🔴 none noticed
 
@@ -49,19 +56,24 @@ The summary page of the run shows every class with its color, and the changes th
 + ELSEIF amount > 100.
 ```
 
-All unit tests still passed with this change, so a test for exactly 100 is missing.
+Ask yourself: **would that be a bug?** Here it would, an order of exactly 100 loses its discount. So a test for exactly 100 is
+missing.
+
+Sometimes the answer is no, because the result stays the same. For example, it makes no difference whether a text is cut to its
+own length or not at all. The tool cannot know that, so ignore such a change. For this reason a score of 100% is rarely
+possible, and not the goal.
 
 In a pull request the same is also a note under the line in "Files changed". GitHub shows up to ten of them, the summary page
 always has all.
 
-### Settings
+## Settings
 
 All of them are optional.
 
 | Input | Meaning | Default |
 |---|---|---|
-| `threshold` | Fail below this score, 0 to 100 | Survivors never fail the job |
-| `since` | Mutate only lines changed since this branch, tag or commit. Needs `fetch-depth: 0` for `actions/checkout` | The target branch in a pull request, otherwise everything |
+| `threshold` | Fail below this score, 0 to 100 | The job never fails because of the score |
+| `since` | Check only lines changed since this branch, tag or commit. Needs `fetch-depth: 0` for `actions/checkout` | The target branch in a pull request, otherwise everything |
 | `config` | Configuration of `abap_transpile` | `abap_transpile.json` |
 
 ```yaml
@@ -83,22 +95,19 @@ If your tests need a step before `abap_transpile`, put the same step before this
 | Arithmetic | `+` to `-`, `*` to `/`, `DIV` to `MOD` |
 | Statement removal | takes out an assignment, a method call or a change to a table |
 
-It mutates the methods of global classes and of their local classes, also inside ABAP SQL.
+It changes the methods of global classes and of their local classes, also inside ABAP SQL.
 Test classes, programs and function groups are left alone.
 
-## The score
+## Good to know
 
-`score = detected / (detected + survived)`
+A change also counts as noticed if the tests run into the time limit, five times their normal time and at least 10 seconds.
+A change that cannot be tested does not count, the report lists it with the reason.
 
-A mutant is detected if a test fails, or if the tests run into the time limit (five times the normal time, at least 10 seconds).
-A mutant that is not valid ABAP does not count.
+At the end the unit tests run once more without any change. If they fail then, they are not stable, and the report says so.
 
-Not every survivor is a missing test. Some changes make no difference to the result, for example cutting a text to its own
-length. There is no way to mark these yet, so a threshold of 100 is rarely useful.
-
-Every mutant runs all unit tests, with one mutant on each processor core at the same time.
-A pull request is fast, because only its changes are mutated. A manual run of a large repository can take long: count on
-about one mutant for every two to four lines of code in methods.
+All unit tests run for every change, with one change on each processor core at the same time.
+A pull request is fast, because only its changes are checked. A manual run of a large repository can take long: count on
+about one change for every two to four lines of code in methods.
 
 ## On your own machine
 
@@ -116,8 +125,12 @@ node src/cli.ts ../my-abap-repo
 ## Development
 
 ```sh
-npm run check
+npm run check     # type-check, build and test
+npm run compare   # every mutant of a fixture once more with the official abap_transpile
 ```
+
+`test/fixtures/known-answers` holds the expected result of every mutant next to its line of ABAP. A new mutator needs
+its answers there.
 
 The abaplint versions are pinned exactly, because the engine uses parts of the transpiler that are not public.
 Upgrade them only when the tests pass.

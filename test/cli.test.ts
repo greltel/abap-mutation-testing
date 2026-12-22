@@ -20,8 +20,8 @@ test("the exit code tells whether the threshold is reached", (t) => {
   assert.equal(
     reached.stdout.replace(/in \d+\.\d s/, "in 0.5 s"),
     [
-      "3 tests pass in 0.5 s. Now with 6 mutants in 1 class:",
-      "🟡 zcl_discount   83%  5 of 6 mutants detected, 1 survived",
+      "3 unit tests pass in 0.5 s. Now with 6 small changes in 1 class, one at a time:",
+      "🟡 zcl_discount   83%  5 of 6 changes noticed, 1 missed",
       "",
       "--- Changes that no test noticed",
       "src/zcl_discount.clas.abap:22",
@@ -29,7 +29,7 @@ test("the exit code tells whether the threshold is reached", (t) => {
       "    + ELSEIF amount > 100.",
       "",
       "--- Result",
-      "🟡 83%: 5 of 6 mutants detected, 1 survived",
+      "🟡 83%: 5 of 6 changes noticed, 1 missed",
       "✅ The score reaches the threshold of 83%.",
       "",
       "🟢 all changes noticed   🟡 some not noticed   🔴 none noticed",
@@ -47,7 +47,7 @@ test("--since without changes has nothing to do", (t) => {
   git(folder, "init", "--quiet");
   commitAll(folder, "first");
   const result = cli(folder, "--since", "main", "--threshold", "100");
-  assert.match(result.stdout, /^⚪ No mutants: there is no changed ABAP code to mutate[^\n]*\n$/);
+  assert.match(result.stdout, /^⚪ Nothing to check: there is no changed ABAP code[^\n]*\n$/);
   assert.equal(result.status, 0);
 });
 

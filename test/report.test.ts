@@ -5,7 +5,7 @@ import { annotations } from "../src/report/annotations.ts";
 import { icon, percent } from "../src/report/common.ts";
 import { baselineText, consoleReport, Progress } from "../src/report/console.ts";
 import { markdownProblem, markdownSummary } from "../src/report/summary.ts";
-import { mutant } from "./helpers.ts";
+import { mutant, report } from "./helpers.ts";
 
 const share = (value: number | undefined) => ({ detected: 0, survived: 0, untestable: 0, share: value });
 const noLink = () => undefined;
@@ -32,8 +32,8 @@ test("the color shows whether all, some or no changes were noticed", () => {
 });
 
 test("the start tells how much there is to do", () => {
-  const text = baselineText({ tests: 43, milliseconds: 1349, mutantsPerClass: new Map([["zcl_a", 30], ["zcl_b", 4]]) });
-  assert.equal(text, "43 tests pass in 1.3 s. Now with 34 mutants in 2 classes:");
+  const baseline = { tests: 43, milliseconds: 1349, mutantsPerClass: new Map([["zcl_a", 30], ["zcl_b", 4]]) };
+  assert.equal(baselineText(baseline), "43 unit tests pass in 1.3 s. Now with 34 small changes in 2 classes, one at a time:");
 });
 
 test("progress is a line for each finished class", () => {
@@ -45,9 +45,9 @@ test("progress is a line for each finished class", () => {
     undefined,
     undefined,
     undefined,
-    "🟢 zcl_long_name  100%  1 of 1 mutants detected, 0 survived, 1 could not be tested",
+    "🟢 zcl_long_name  100%  1 of 1 changes noticed, 0 missed, 1 could not be tested",
     undefined,
-    "🟡 zcl_a           50%  2 of 4 mutants detected, 2 survived",
+    "🟡 zcl_a           50%  2 of 4 changes noticed, 2 missed",
   ]);
 });
 
@@ -58,12 +58,12 @@ test("a class that takes long gives a sign of life every half minute", () => {
     now = time;
     return progress.add(MUTANTS[0]!);
   });
-  assert.deepEqual(texts, [undefined, "   2 of 100 mutants tested", undefined, "   4 of 100 mutants tested"]);
+  assert.deepEqual(texts, [undefined, "   2 of 100 changes tested", undefined, "   4 of 100 changes tested"]);
 });
 
-test("the console report shows the survivors by line, and the result", () => {
+test("the console report shows the missed changes by line, and the result", () => {
   assert.equal(
-    consoleReport({ tests: 3, mutants: MUTANTS, stable: true }, 80),
+    consoleReport(report(MUTANTS), 80),
     [
       "",
       "--- Changes that no test noticed",
@@ -76,39 +76,42 @@ test("the console report shows the survivors by line, and the result", () => {
       "src/zcl_long_name.clas.abap:1 IF a > b. => IF a >= b.: Not valid ABAP: x",
       "",
       "--- Result",
-      "🟡 60%: 3 of 5 mutants detected, 2 survived, 1 could not be tested",
+      "🟡 60%: 3 of 5 changes noticed, 2 missed, 1 could not be tested",
       "❌ The score is below the threshold of 80%.",
       "",
       "🟢 all changes noticed   🟡 some not noticed   🔴 none noticed",
     ].join("\n"),
   );
-  assert.doesNotMatch(consoleReport({ tests: 3, mutants: [MUTANTS[0]!], stable: true }, undefined), /no test noticed|threshold/);
-  assert.match(consoleReport({ tests: 0, mutants: [], stable: true }, 80), /^⚪ No mutants/);
+  assert.doesNotMatch(consoleReport(report([MUTANTS[0]!]), undefined), /no test noticed|threshold/);
+  assert.match(consoleReport(report([]), 80), /^⚪ Nothing to check/);
 });
 
-test("the summary page has a table with the weakest class first, and links to the code", () => {
-  const summary = markdownSummary({ tests: 3, mutants: MUTANTS.toReversed(), stable: true }, 60, (file, row) => `https://host/${file}#L${row}`);
+test("the summary page explains what was done, then what to do, then the places", () => {
+  const summary = markdownSummary(report(MUTANTS.toReversed()), 60, (file, row) => `https://host/${file}#L${row}`);
   assert.equal(
     summary,
     [
-      "## 🟡 Mutation testing: 60%",
+      "## 🟡 Mutation score: 60%",
       "",
-      "**3 of 5 mutants detected, 2 survived, 1 could not be tested**, with 3 unit tests.",
+      "This tool made 6 small changes to your ABAP code, one at a time, and ran your 3 unit tests after each. " +
+        "**The tests noticed 3 and missed 2.** 1 could not be tested. " +
+        "[How it works](https://github.com/greltel/abap-mutation-testing#readme)",
       "",
       "**✅ The score reaches the threshold of 60%.**",
       "",
-      "| | Class | Score | Detected | Survived |",
-      "| --- | --- | --- | --- | --- |",
-      "| 🟡 | `zcl_a` | 50% | 2/4 | 2 |",
-      "| 🟢 | `zcl_long_name` | 100% | 1/1 |  |",
+      "| Result | Class | Score | Missed |",
+      "| --- | --- | --- | --- |",
+      "| 🟡 | `zcl_a` | 50% | 2 of 4 |",
+      "| 🟢 | `zcl_long_name` | 100% | 0 of 1 |",
       "",
       "🟢 all changes noticed &nbsp; 🟡 some not noticed &nbsp; 🔴 none noticed",
       "",
       "### Changes that no test noticed",
       "",
-      "Every `+` line is one change. All unit tests still passed with it.",
+      "Each `+` line replaced the `-` line on its own, and all unit tests still passed. **Would that be a bug?** " +
+        "Then add a test that fails with it. If the result stays the same, ignore it.",
       "",
-      "<details open><summary><code>zcl_a</code>: 2 survived</summary>",
+      "<details open><summary><code>zcl_a</code>: 2 missed</summary>",
       "",
       "[`src/zcl_a.clas.abap:7`](https://host/src/zcl_a.clas.abap#L7)",
       "",
@@ -117,6 +120,8 @@ test("the summary page has a table with the weakest class first, and links to th
       "+ IF a <= b.",
       "+ IF a >= b.",
       "````",
+      "",
+      "`>` and `>=` differ only when both sides are equal. Is there a test for that?",
       "",
       "</details>",
       "",
@@ -134,10 +139,49 @@ test("the summary page has a table with the weakest class first, and links to th
   );
 });
 
+test("classes that nobody wrote tests for are apart from the others, at the end", () => {
+  const missed = (className: string) => mutant({ className, status: "survived" });
+  const mutants = [
+    ...[missed("zcl_demo_1"), missed("zcl_demo_1"), missed("zcl_demo_2")],
+    ...[missed("zcl_gap"), mutant({ className: "zcl_gap", status: "killed" })],
+    // Tested by the test class of another class
+    ...[missed("zcx_error"), mutant({ className: "zcx_error", status: "killed" })],
+    missed("zcl_weak_tests"),
+  ];
+  const withoutTestClass = ["zcl_demo_1", "zcl_demo_2", "zcx_error"];
+  const summary = markdownSummary(report(mutants, { withoutTestClass }), undefined, noLink);
+  assert.deepEqual([...summary.matchAll(/^\| . \| `(\w+)`/gmu)].map(([, name]) => name), ["zcl_weak_tests", "zcl_gap", "zcx_error"]);
+  assert.deepEqual([...summary.matchAll(/<summary>(.*)<\/summary>/g)].map(([, title]) => title), [
+    "<code>zcl_weak_tests</code>: 1 missed",
+    "<code>zcl_gap</code>: 1 missed",
+    "<code>zcx_error</code>: 1 missed",
+    "🔴 2 classes without a test class: 3 missed",
+  ]);
+  assert.match(summary, /\*\*The tests noticed 2 and missed 6\.\*\*/);
+
+  const onlyUntested = markdownSummary(report([missed("zcl_demo_1")], { withoutTestClass }), undefined, noLink);
+  assert.doesNotMatch(onlyUntested, /\| Class \|/);
+  assert.match(onlyUntested, /🔴 1 class without a test class: 1 missed/);
+});
+
+test("both reports say what the score is not about", () => {
+  const leftOut = ["zbp_a", "zcl_b"];
+  const all = report(MUTANTS, { leftOut });
+  assert.match(markdownSummary(all, undefined, noLink), /\nNot checked, because left out in `abap_transpile\.json`: `zbp_a`, `zcl_b`\n/);
+  assert.match(consoleReport(all, undefined), /\nNot checked, because left out in abap_transpile\.json: zbp_a, zcl_b\n/);
+
+  const changes = report(MUTANTS, { leftOut, onlyChanges: true });
+  assert.match(consoleReport(changes, undefined), /\nOnly changed code was checked, .*\nChanged, but not checked, because left out/);
+
+  const many = Array.from({ length: 12 }, (_, index) => `zcl_${index}`);
+  assert.match(consoleReport(report(MUTANTS, { leftOut: many }), undefined), /zcl_9 and 2 more\n/);
+  assert.doesNotMatch(consoleReport(report(MUTANTS), undefined), /[Nn]ot checked|Only changed/);
+});
+
 test("unstable unit tests are pointed out next to the result", () => {
-  const report = { tests: 3, mutants: [MUTANTS[0]!], stable: false };
-  assert.match(consoleReport(report, undefined), /--- Result\n🟢 100%[^\n]*\n⚠️ The unit tests failed when they ran again/);
-  assert.match(markdownSummary(report, undefined, noLink), /with 3 unit tests\.\n\n\*\*⚠️ The unit tests failed when they ran again/);
+  const unstable = report([MUTANTS[0]!], { stable: false });
+  assert.match(consoleReport(unstable, undefined), /--- Result\n🟢 100%[^\n]*\n⚠️ The unit tests failed when they ran again/);
+  assert.match(markdownSummary(unstable, undefined, noLink), /#readme\)\n\n\*\*⚠️ The unit tests failed when they ran again/);
 });
 
 test("a long statement is cut, and is not mixed up with a change to its first line", () => {
@@ -146,7 +190,7 @@ test("a long statement is cut, and is not mixed up with a change to its first li
     mutant({ status: "survived", row: 7, before: "result = VALUE #( a = 1", after: "result = VALUE #( a = 2" }),
     mutant({ status: "survived", row: 7, before: statement, after: "(statement removed)" }),
   ];
-  const lines = consoleReport({ tests: 1, mutants, stable: true }, undefined).split("\n");
+  const lines = consoleReport(report(mutants), undefined).split("\n");
   assert.deepEqual(lines.slice(2, 8), [
     "src/zcl_a.clas.abap:7",
     "    - result = VALUE #( a = 1",
@@ -157,35 +201,57 @@ test("a long statement is cut, and is not mixed up with a change to its first li
   ]);
 });
 
-test("many survivors are folded on the summary page", () => {
+test("many missed changes are folded on the summary page", () => {
   const mutants = Array.from({ length: 11 }, (_, index) => mutant({ status: "survived", row: index + 1 }));
-  assert.match(markdownSummary({ tests: 1, mutants, stable: true }, undefined, noLink), /<details><summary>/);
-  assert.match(markdownSummary({ tests: 1, mutants: mutants.slice(1), stable: true }, undefined, noLink), /<details open><summary>/);
+  assert.match(markdownSummary(report(mutants), undefined, noLink), /<details><summary>/);
+  assert.match(markdownSummary(report(mutants.slice(1)), undefined, noLink), /<details open><summary>/);
 });
 
 test("the summary page also explains when there was nothing to do, or a problem", () => {
-  assert.match(markdownSummary({ tests: 0, mutants: [], stable: true }, 80, noLink), /^## ⚪ Mutation testing\n\nNo mutants/);
-  assert.match(markdownProblem("a\nb"), /^## 🔴 Mutation testing could not run\n\n````text\na\nb\n````\n$/);
+  assert.match(markdownSummary(report([]), 80, noLink), /^## ⚪ Mutation testing\n\nNothing to check: .*\n\n\[How it works\]/);
+  // Not the same as a pull request without ABAP
+  assert.match(
+    markdownSummary(report([], { onlyChanges: true, leftOut: ["zbp_a"] }), 80, noLink),
+    /Nothing to check: [^\n]*\n\nChanged, but not checked, because left out in `abap_transpile\.json`: `zbp_a`\n/,
+  );
+  assert.match(markdownProblem("a\nb"), /^## 🔴 Mutation testing could not run\n\n````text\na\nb\n````\n/);
 });
 
-test("a pull request gets a note for each surviving place", () => {
+const WARNING = "::warning file=src/zcl_a.clas.abap,line=7,title=ABAP mutation testing::";
+const BUG = "If that would be a bug, a test is missing.";
+const EQUAL = "> and >= differ only when both sides are equal. Is there a test for that?";
+
+test("a pull request gets a note for each place with a missed change", () => {
   assert.deepEqual(annotations(MUTANTS), [
     "::group::Notes in the pull request: 1",
-    "::warning file=src/zcl_a.clas.abap,line=7,title=ABAP mutation testing::" +
-      "No test noticed these 2 changes, one at a time:%0A- IF a > b.%0A+ IF a >= b.%0A+ IF a <= b.",
+    `${WARNING}All unit tests still pass if this line becomes one of these:%0AIF a >= b.%0AIF a <= b.%0A${BUG}%0A${EQUAL}`,
     "::endgroup::",
   ]);
   assert.deepEqual(annotations([mutant({ status: "killed" })]), []);
 });
 
+test("a note reads well for one change, for a removed statement, and for both", () => {
+  const change = mutant({ status: "survived", row: 7, mutator: "arithmetic", before: "x = a + b.", after: "x = a - b." });
+  const removal = { ...change, mutator: "statement removal", after: "(statement removed)" };
+  const note = (...mutants: MutantResult[]) => annotations(mutants)[1]?.slice(WARNING.length).split("%0A");
+  assert.deepEqual(note(change), ["All unit tests still pass if this line becomes:", "x = a - b.", BUG]);
+  assert.deepEqual(note(removal), ["All unit tests still pass without this statement.", BUG]);
+  assert.deepEqual(note(change, removal), [
+    "All unit tests still pass if this line becomes:",
+    "x = a - b.",
+    "They also pass without this statement.",
+    BUG,
+  ]);
+});
+
 test("special characters do not break a note", () => {
   const [, note] = annotations([
-    mutant({ status: "survived", file: "a,b:c.abap", before: "x = `50%`.", after: "(statement removed)" }),
+    mutant({ status: "survived", file: "a,b:c.abap", mutator: "logical", after: "x = `50%`." }),
   ]);
   assert.equal(
     note,
     "::warning file=a%2Cb%3Ac.abap,line=1,title=ABAP mutation testing::" +
-      "No test noticed this change:%0A- x = `50%25`.%0A+ (statement removed)",
+      `All unit tests still pass if this line becomes:%0Ax = \`50%25\`.%0A${BUG}`,
   );
 });
 
@@ -194,4 +260,6 @@ test("GitHub shows ten notes, so the code that the pull request changed comes fi
   const lines = annotations(mutants);
   assert.equal(lines[0], "::group::Notes in the pull request: 10 of 12, all are on the summary page");
   assert.deepEqual(lines.slice(1, -1).map((line) => /line=(\d+)/.exec(line)?.[1]), ["12", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  assert.deepEqual(lines.map((line) => line.endsWith("%0AMore places are on the summary page of the run.")).indexOf(true), 10);
+  assert.doesNotMatch(annotations(mutants.slice(0, 10)).join(), /More places/);
 });

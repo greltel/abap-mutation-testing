@@ -52,11 +52,12 @@ test("a pull request mutates only its changed lines, and survivors alone do not 
   const { folder, env } = pullRequest(t, "amount >= 200.", "amount >= 100.");
   const result = action(t, folder, env);
   assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /1 of 2 mutants detected, 1 survived/);
-  assert.match(result.summary, /^## 🟡 Mutation testing: 50%\n/);
+  assert.match(result.output, /1 of 2 changes noticed, 1 missed/);
+  assert.match(result.summary, /^## 🟡 Mutation score: 50%\n/);
   const address = `https://github.com/me/repo/blob/${env.GITHUB_SHA}/${CLASS_FILE}#L22`;
   assert.ok(result.summary.includes(`[\`${CLASS_FILE}:22\`](${address})`), result.summary);
   assert.ok(result.output.includes(`\n::warning file=${CLASS_FILE},line=22,title=ABAP mutation testing::`), result.output);
+  assert.match(result.summary, /Only changed code was checked/);
   assert.match(result.summary, /- ELSEIF amount >= 100\.\n\+ ELSEIF amount > 100\./);
 });
 
@@ -78,8 +79,8 @@ test("any other event mutates everything, since limits it", (t) => {
   const folder = copyOfFixture(t, "discount-gap");
   git(folder, "init", "--quiet");
   commitAll(folder, "first");
-  assert.doesNotMatch(action(t, folder, {}).output, /::warning/);
-  assert.match(action(t, folder, {}).summary, /5 of 6 mutants detected, 1 survived/);
+  assert.doesNotMatch(action(t, folder, {}).output, /::warning|Only changed code/);
+  assert.match(action(t, folder, {}).summary, /noticed 5 and missed 1/);
   assert.match(action(t, folder, { INPUT_SINCE: "main" }).summary, /no changed ABAP code/);
 });
 

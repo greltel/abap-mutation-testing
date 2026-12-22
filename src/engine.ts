@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readConfig } from "./config.ts";
+import { type ProjectConfig, readConfig } from "./config.ts";
 import type { Changes } from "./diff.ts";
 import { UserError } from "./errors.ts";
 import { allMutators } from "./mutators/index.ts";
 import { applyMutation, findMutations, type Mutation, type Mutator } from "./mutators/mutator.ts";
-import { buildRegistry, readProjectFiles, type SourceFile } from "./project.ts";
+import { buildRegistry, filesLeftOut, readProjectFiles, type SourceFile } from "./project.ts";
 import { brokenCode, TestRunner } from "./runner.ts";
 import { type GeneratedFile, ProjectTranspiler, type TranspilerOptions } from "./transpile.ts";
 
@@ -31,6 +31,12 @@ export interface MutationReport {
   mutants: MutantResult[];
   /** False if the unit tests failed at the end without any change. Then every result can be wrong. */
   stable: boolean;
+  /** Only changed code was mutated, and not the whole project. */
+  onlyChanges: boolean;
+  /** Classes that abap_transpile.json leaves out, of all classes or of the changed ones. */
+  leftOut: string[];
+  /** Mutated classes without a test class of their own. */
+  withoutTestClass: string[];
 }
 
 /** The unit tests passed without mutants, now the mutants follow. */
@@ -73,9 +79,17 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
   const projectFolder = fs.realpathSync(folder);
   const config = readConfig(projectFolder, options.configFile);
   const files = readProjectFiles(projectFolder, config);
+  const nothing: MutationReport = {
+    tests: 0,
+    mutants: [],
+    stable: true,
+    onlyChanges: options.changes !== undefined,
+    leftOut: classesLeftOut(projectFolder, config, options.changes),
+    withoutTestClass: [],
+  };
   const candidates = files.filter((file) => isMutable(file) && changedRows(file, options.changes) !== undefined);
   if (candidates.length === 0) {
-    return { tests: 0, mutants: [], stable: true };
+    return nothing;
   }
 
   const workFolder = createWorkFolder(projectFolder);
@@ -89,7 +103,7 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
   );
   const mutants = candidates.flatMap((file) => findMutants(transpiler, file, options));
   if (mutants.length === 0) {
-    return { tests: 0, mutants: [], stable: true };
+    return nothing;
   }
 
   const createRunner = (worker: number): TestRunner => {
@@ -115,7 +129,14 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
   });
   // Every worker has the original code again. All at once, because tests can also get in the way of each other
   const again = await Promise.all(runners.map((runner) => runner.run(timeout)));
-  return { tests: baseline.tests, mutants: results, stable: again.every(({ status }) => status === "passed") };
+  const withTestClass = new Set(files.filter((file) => isTestClass(file.path)).map(classNameOf));
+  return {
+    ...nothing,
+    tests: baseline.tests,
+    mutants: results,
+    stable: again.every(({ status }) => status === "passed"),
+    withoutTestClass: [...perClass.keys()].filter((name) => !withTestClass.has(name)),
+  };
 }
 
 /** Every worker takes the next item as soon as it is free. The results keep the order of the items. */
@@ -152,8 +173,20 @@ function isMutable(file: SourceFile): boolean {
   return /\.clas(\.locals_(def|imp))?\.abap$/i.test(file.filename);
 }
 
-function classNameOf(file: SourceFile): string {
-  return file.filename.split(".")[0]!.toLowerCase();
+function isTestClass(file: string): boolean {
+  return /\.clas\.testclasses\.abap$/i.test(file);
+}
+
+function classNameOf({ filename }: Pick<SourceFile, "filename">): string {
+  return filename.split(".")[0]!.toLowerCase();
+}
+
+/** A class of which only the tests are left out does not count, its code is still mutated. */
+function classesLeftOut(projectFolder: string, config: ProjectConfig, changes: Changes | undefined): string[] {
+  const files = filesLeftOut(projectFolder, config).map((file) => ({ path: file, filename: path.basename(file) }));
+  const classes = files.filter(({ filename }) => /\.clas\.abap$/i.test(filename)).map(classNameOf);
+  const changed = new Set(files.filter((file) => changes?.has(file.path)).map(classNameOf));
+  return classes.filter((name) => changes === undefined || changed.has(name));
 }
 
 /** The rows of a file that may be mutated, or undefined if it did not change. */

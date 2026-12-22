@@ -11,7 +11,7 @@ The folder is the root of a repository whose ABAP Unit tests run off-stack, by d
 
 Options:
   --threshold <n>   Exit with code 1 if the score is below n percent
-  --since <ref>     Mutate only lines changed since this branch, tag or commit
+  --since <ref>     Check only lines changed since this branch, tag or commit
   --config <file>   Configuration of abap_transpile, by default abap_transpile.json
   --help            Show this text
 

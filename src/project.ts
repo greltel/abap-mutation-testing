@@ -15,15 +15,24 @@ export interface SourceFile {
 
 /** Reads the files of the project itself, without its libraries. */
 export function readProjectFiles(projectFolder: string, config: ProjectConfig): SourceFile[] {
-  const files = config.inputFolders
-    .flatMap((folder) => findFiles(projectFolder, `${folder}/**`))
-    .filter((file) => config.inputFilter.length === 0 || matchesAny(file, config.inputFilter))
-    .filter((file) => !matchesAny(file, config.excludeFilter))
-    .map(readFile);
+  const files = inputFiles(projectFolder, config).filter((file) => passesFilters(file, config)).map(readFile);
   if (files.length === 0) {
     throw new UserError(`No files found in input_folder: ${config.inputFolders.join(", ")}`);
   }
   return files;
+}
+
+/** Absolute paths of the files that input_filter or exclude_filter leave out. */
+export function filesLeftOut(projectFolder: string, config: ProjectConfig): string[] {
+  return inputFiles(projectFolder, config).filter((file) => !passesFilters(file, config));
+}
+
+function inputFiles(projectFolder: string, config: ProjectConfig): string[] {
+  return config.inputFolders.flatMap((folder) => findFiles(projectFolder, `${folder}/**`));
+}
+
+function passesFilters(file: string, { inputFilter, excludeFilter }: ProjectConfig): boolean {
+  return (inputFilter.length === 0 || matchesAny(file, inputFilter)) && !matchesAny(file, excludeFilter);
 }
 
 /** Builds the abaplint registry from the files of the project and its libraries. */

@@ -7,10 +7,10 @@ branding:
 
 inputs:
   threshold:
-    description: Fail below this score, a number from 0 to 100. By default survivors never fail the job.
+    description: Fail below this score, a number from 0 to 100. By default the job never fails because of the score.
     required: false
   since:
-    description: Mutate only lines changed since this branch, tag or commit. By default a pull request is compared with its target branch, and any other event mutates everything.
+    description: Check only lines changed since this branch, tag or commit. By default a pull request is compared with its target branch, and any other event checks everything.
     required: false
   config:
     description: Configuration of abap_transpile, by default abap_transpile.json

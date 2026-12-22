@@ -1,17 +1,22 @@
-import type { MutantResult } from "../engine.ts";
+import type { MutantResult, MutationReport } from "../engine.ts";
+import { comparisonBoundary } from "../mutators/comparison_boundary.ts";
+import { REMOVED } from "../mutators/mutator.ts";
 import { belowThreshold, type Score } from "../score.ts";
 
-export const NOTHING_TO_DO = "No mutants: there is no changed ABAP code to mutate, or none that a mutator applies to.";
+const NOTHING_TO_DO = "Nothing to check: there is no changed ABAP code, or none that this tool can change.";
 
 export const UNSTABLE =
   "⚠️ The unit tests failed when they ran again at the end without any change. They are not stable, so this result can be wrong.";
 
-export const ISSUES = "https://github.com/greltel/abap-mutation-testing/issues";
+export const REPOSITORY = "https://github.com/greltel/abap-mutation-testing";
 
 export const LEGEND = ["🟢 all changes noticed", "🟡 some not noticed", "🔴 none noticed"];
 
 /** A long statement is cut in the report, the row leads to the whole of it. */
 const MAXIMUM_CODE = 160;
+
+/** With more classes than this the report only tells how many there are. */
+const MAXIMUM_NAMES = 10;
 
 export function icon({ share }: Score): string {
   if (share === undefined) {
@@ -26,10 +31,15 @@ export function percent({ share }: Score): string {
   return share === undefined ? "no score" : `${Math.floor(Number((share * 100).toFixed(6)))}%`;
 }
 
-/** For example "29 of 34 mutants detected, 5 survived". */
+/** For example "29 of 34 changes noticed, 5 missed". */
 export function countText({ detected, survived, untestable }: Score): string {
-  const text = `${detected} of ${detected + survived} mutants detected, ${survived} survived`;
+  const text = `${detected} of ${detected + survived} changes noticed, ${survived} missed`;
   return untestable === 0 ? text : `${text}, ${untestable} could not be tested`;
+}
+
+/** For example "1 class" or "3 classes". */
+export function amount(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
 }
 
 export function thresholdText(score: Score, threshold: number | undefined): string | undefined {
@@ -41,13 +51,38 @@ export function thresholdText(score: Score, threshold: number | undefined): stri
     : `✅ The score reaches the threshold of ${threshold}%.`;
 }
 
+/** What the score says nothing about. */
+export function scopeTexts(
+  { mutants, onlyChanges, leftOut }: MutationReport,
+  format: (name: string) => string = (name) => name,
+): string[] {
+  const texts: string[] = [];
+  if (mutants.length === 0) {
+    texts.push(NOTHING_TO_DO);
+  } else if (onlyChanges) {
+    texts.push("Only changed code was checked, and classes whose tests changed. The score says nothing about the rest.");
+  }
+  if (leftOut.length > 0) {
+    const names = leftOut.slice(0, MAXIMUM_NAMES).map(format).join(", ");
+    const more = leftOut.length > MAXIMUM_NAMES ? ` and ${leftOut.length - MAXIMUM_NAMES} more` : "";
+    const what = onlyChanges ? "Changed, but not checked" : "Not checked";
+    texts.push(`${what}, because left out in ${format("abap_transpile.json")}: ${names}${more}`);
+  }
+  return texts;
+}
+
 /** One piece of code, with every change to it that no test noticed. */
 export interface SurvivingCode {
   className: string;
   file: string;
   row: number;
   before: string;
+  /** The code with each change, without a removal. */
   after: string[];
+  /** The tests also pass without the whole statement. */
+  removed: boolean;
+  /** What to look at, if the change says it. */
+  hints: string[];
 }
 
 export function survivingCode(mutants: readonly MutantResult[]): SurvivingCode[] {
@@ -58,8 +93,20 @@ export function survivingCode(mutants: readonly MutantResult[]): SurvivingCode[]
     file: all[0]!.file,
     row: all[0]!.row,
     before: shorten(all[0]!.before),
-    after: all.map((mutant) => shorten(mutant.after)),
+    after: all.filter((mutant) => !isRemoval(mutant)).map((mutant) => shorten(mutant.after)),
+    removed: all.some(isRemoval),
+    hints: [...new Set(all.filter(({ mutator }) => mutator === comparisonBoundary.name).map(boundaryHint))],
   }));
+}
+
+/** The number of changes in one place. */
+export function countOf({ after, removed }: SurvivingCode): number {
+  return after.length + (removed ? 1 : 0);
+}
+
+/** The changes as lines for a diff. */
+export function changedLines({ after, removed }: SurvivingCode): string[] {
+  return [...after, ...(removed ? [REMOVED] : [])];
 }
 
 /** One line for each mutant that could not be tested, with the reason. */
@@ -67,6 +114,14 @@ export function problems(mutants: readonly MutantResult[]): string[] {
   return mutants
     .filter((mutant) => mutant.status === "untestable")
     .map(({ file, row, before, after, problem }) => `${file}:${row} ${shorten(before)} => ${shorten(after)}: ${problem}`);
+}
+
+function isRemoval(mutant: MutantResult): boolean {
+  return mutant.after === REMOVED;
+}
+
+function boundaryHint({ original, replacement }: MutantResult): string {
+  return `${original} and ${replacement} differ only when both sides are equal. Is there a test for that?`;
 }
 
 function shorten(code: string): string {
