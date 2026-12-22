@@ -125,6 +125,17 @@ test("only changed rows are mutated, or the whole class if its tests changed", a
   const changedTest = await runFolder(folder, { changes: changes(TEST_FILE, []) });
   assert.equal(changedTest.mutants.length, 6);
 
+  const both: Changes = new Map([...changes(TEST_FILE, []), ...changes(CLASS_FILE, [22])]);
+  const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, changes: both });
+  assert.deepEqual(report.mutants.map(({ row, changed }) => [row, changed]), [
+    [20, false],
+    [20, false],
+    [21, false],
+    [22, true],
+    [22, true],
+    [23, false],
+  ]);
+
   // The statement starts in row 25 and the change is in its last row
   const source = fs.readFileSync(path.join(folder, CLASS_FILE), "utf8");
   writeFiles(folder, { [CLASS_FILE]: source.replace("    ENDIF.", "    ENDIF.\n    result = result\n           + 0.") });

@@ -1,5 +1,5 @@
 import { mergeBase, pullRequestBase } from "./diff.ts";
-import { parseThreshold, run, type RunOptions, type SummaryPage } from "./run.ts";
+import { type GitHubPages, parseThreshold, run, type RunOptions } from "./run.ts";
 
 /** Entry point of the GitHub Action, see action.yml. An input that is not set arrives as an empty string. */
 function readEnvironment(env: NodeJS.ProcessEnv): RunOptions {
@@ -19,15 +19,16 @@ function baseCommit(env: NodeJS.ProcessEnv): string | undefined {
   return env.GITHUB_BASE_REF ? pullRequestBase(".", env.GITHUB_BASE_REF, env.GITHUB_SHA) : undefined;
 }
 
-function summaryPage(env: NodeJS.ProcessEnv): SummaryPage | undefined {
+function gitHubPages(env: NodeJS.ProcessEnv): GitHubPages | undefined {
   if (!env.GITHUB_STEP_SUMMARY) {
     return undefined;
   }
   const commit = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/blob/${env.GITHUB_SHA}`;
   return {
-    file: env.GITHUB_STEP_SUMMARY,
+    summaryFile: env.GITHUB_STEP_SUMMARY,
+    annotate: Boolean(env.GITHUB_BASE_REF),
     linkTo: (file, row) => `${commit}/${file.split("/").map(encodeURIComponent).join("/")}#L${row}`,
   };
 }
 
-process.exitCode = await run(() => readEnvironment(process.env), summaryPage(process.env));
+process.exitCode = await run(() => readEnvironment(process.env), gitHubPages(process.env));

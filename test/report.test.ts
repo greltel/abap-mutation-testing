@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MutantResult } from "../src/engine.ts";
+import { annotations } from "../src/report/annotations.ts";
 import { icon, percent } from "../src/report/common.ts";
 import { baselineText, consoleReport, Progress } from "../src/report/console.ts";
 import { markdownProblem, markdownSummary } from "../src/report/summary.ts";
@@ -146,4 +147,32 @@ test("many survivors are folded on the summary page", () => {
 test("the summary page also explains when there was nothing to do, or a problem", () => {
   assert.match(markdownSummary({ tests: 0, mutants: [] }, 80, noLink), /^## ⚪ Mutation testing\n\nNo mutants/);
   assert.match(markdownProblem("a\nb"), /^## 🔴 Mutation testing could not run\n\n````text\na\nb\n````\n$/);
+});
+
+test("a pull request gets a note for each surviving place", () => {
+  assert.deepEqual(annotations(MUTANTS), [
+    "::group::Notes in the pull request: 1",
+    "::warning file=src/zcl_a.clas.abap,line=7,title=ABAP mutation testing::" +
+      "No test noticed these 2 changes, one at a time:%0A- IF a > b.%0A+ IF a >= b.%0A+ IF a <= b.",
+    "::endgroup::",
+  ]);
+  assert.deepEqual(annotations([mutant({ status: "killed" })]), []);
+});
+
+test("special characters do not break a note", () => {
+  const [, note] = annotations([
+    mutant({ status: "survived", file: "a,b:c.abap", before: "x = `50%`.", after: "(statement removed)" }),
+  ]);
+  assert.equal(
+    note,
+    "::warning file=a%2Cb%3Ac.abap,line=1,title=ABAP mutation testing::" +
+      "No test noticed this change:%0A- x = `50%25`.%0A+ (statement removed)",
+  );
+});
+
+test("GitHub shows ten notes, so the code that the pull request changed comes first", () => {
+  const mutants = Array.from({ length: 12 }, (_, index) => mutant({ status: "survived", row: index + 1, changed: index === 11 }));
+  const lines = annotations(mutants);
+  assert.equal(lines[0], "::group::Notes in the pull request: 10 of 12, all are on the summary page");
+  assert.deepEqual(lines.slice(1, -1).map((line) => /line=(\d+)/.exec(line)?.[1]), ["12", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 });

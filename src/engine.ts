@@ -17,6 +17,8 @@ export interface MutantResult extends Mutation {
   className: string;
   /** Relative to the project folder, with forward slashes. */
   file: string;
+  /** The code itself changed, and not only the tests of its class. Always true if everything is mutated. */
+  changed: boolean;
   status: MutantStatus;
 }
 
@@ -56,6 +58,7 @@ const TIMEOUT_FACTOR = 5;
 interface Mutant {
   file: SourceFile;
   mutation: Mutation;
+  changed: boolean;
 }
 
 /** Mutates the classes of a project one change at a time and runs all its unit tests for each. */
@@ -151,13 +154,14 @@ function changedRows(file: SourceFile, changes: Changes | undefined): ReadonlySe
 
 function findMutants(transpiler: ProjectTranspiler, file: SourceFile, changes: Changes | undefined): Mutant[] {
   const rows = changedRows(file, changes);
+  const ownRows = changes === undefined ? "all" : changes.get(file.path);
   return findMutations(transpiler.parsedFile(file.filename), allMutators)
-    .filter((mutation) => rows === "all" || touches(mutation, rows))
-    .map((mutation) => ({ file, mutation }));
+    .filter((mutation) => touches(mutation, rows))
+    .map((mutation) => ({ file, mutation, changed: touches(mutation, ownRows) }));
 }
 
-function touches({ row, endRow }: Mutation, rows: ReadonlySet<number> | undefined): boolean {
-  return rows !== undefined && [...rows].some((changed) => changed >= row && changed <= endRow);
+function touches({ row, endRow }: Mutation, rows: ReadonlySet<number> | "all" | undefined): boolean {
+  return rows === "all" || [...(rows ?? [])].some((changed) => changed >= row && changed <= endRow);
 }
 
 /** Creates the work folder with a .gitignore in it, so the project does not need one for it. */
@@ -198,13 +202,14 @@ async function testMutant(
   transpiler: ProjectTranspiler,
   runner: TestRunner,
   projectFolder: string,
-  { file, mutation }: Mutant,
+  { file, mutation, changed }: Mutant,
   timeout: number,
 ): Promise<MutantResult> {
   const result = (status: MutantStatus): MutantResult => ({
     ...mutation,
     className: classNameOf(file),
     file: path.relative(projectFolder, file.path).replaceAll("\\", "/"),
+    changed,
     status,
   });
 
@@ -217,7 +222,7 @@ async function testMutant(
     const { status } = await runner.run(timeout);
     return result(status === "passed" ? "survived" : status === "failed" ? "killed" : "timeout");
   } finally {
-    const changed = new Set(transpiled.files.map((generated) => generated.path));
-    runner.write(transpiler.files.filter((original) => changed.has(original.path)));
+    const written = new Set(transpiled.files.map((generated) => generated.path));
+    runner.write(transpiler.files.filter((original) => written.has(original.path)));
   }
 }
