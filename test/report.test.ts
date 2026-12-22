@@ -13,8 +13,8 @@ const noLink = () => undefined;
 const MUTANTS: MutantResult[] = [
   mutant({ className: "zcl_a", status: "killed", row: 1 }),
   mutant({ className: "zcl_a", status: "timeout", row: 2 }),
-  mutant({ className: "zcl_a", status: "survived", row: 7, lineAfter: "    IF a >= b." }),
-  mutant({ className: "zcl_a", status: "survived", row: 7, lineAfter: "    IF a <= b." }),
+  mutant({ className: "zcl_a", status: "survived", row: 7, after: "IF a >= b." }),
+  mutant({ className: "zcl_a", status: "survived", row: 7, after: "IF a <= b." }),
   mutant({ className: "zcl_long_name", status: "killed" }),
   mutant({ className: "zcl_long_name", status: "compile error" }),
 ];
@@ -118,6 +118,23 @@ test("the summary page has a table with the weakest class first, and links to th
       "",
     ].join("\n"),
   );
+});
+
+test("a long statement is cut, and is not mixed up with a change to its first line", () => {
+  const statement = `result = VALUE #( ${"a = 1 ".repeat(40)}).`;
+  const mutants = [
+    mutant({ status: "survived", row: 7, before: "result = VALUE #( a = 1", after: "result = VALUE #( a = 2" }),
+    mutant({ status: "survived", row: 7, before: statement, after: "(statement removed)" }),
+  ];
+  const lines = consoleReport({ tests: 1, mutants }, undefined).split("\n");
+  assert.deepEqual(lines.slice(2, 8), [
+    "src/zcl_a.clas.abap:7",
+    "    - result = VALUE #( a = 1",
+    "    + result = VALUE #( a = 2",
+    "src/zcl_a.clas.abap:7",
+    `    - ${statement.slice(0, 160)} ...`,
+    "    + (statement removed)",
+  ]);
 });
 
 test("many survivors are folded on the summary page", () => {

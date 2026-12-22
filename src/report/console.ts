@@ -1,6 +1,6 @@
 import type { Baseline, MutantResult, MutationReport } from "../engine.ts";
 import { scoreOf } from "../score.ts";
-import { countText, icon, LEGEND, NOTHING_TO_DO, percent, survivingLines, thresholdText } from "./common.ts";
+import { countText, icon, LEGEND, NOTHING_TO_DO, percent, survivingCode, thresholdText } from "./common.ts";
 
 const QUIET_MILLISECONDS = 30_000;
 
@@ -51,7 +51,7 @@ export function consoleReport({ mutants }: MutationReport, threshold: number | u
     return `⚪ ${NOTHING_TO_DO}`;
   }
   const lines: string[] = [];
-  const surviving = survivingLines(mutants);
+  const surviving = survivingCode(mutants);
   if (surviving.length > 0) {
     lines.push("", "--- Changes that no test noticed");
     for (const { file, row, before, after } of surviving) {

@@ -91,12 +91,13 @@ export function parse(filename: string, source: string): ABAPFile {
   return (registry.getFirstObject() as ABAPObject).getABAPFiles()[0]!;
 }
 
-/** Returns the changed line of every mutant one mutator makes from the statements of a method. */
+/** Returns the changed code of every mutant one mutator makes from the statements of a method, without empty lines. */
 export function mutatedLines(mutator: Mutator, ...statements: string[]): string[] {
   const { file, source } = parseMethod(...statements);
-  return findMutations(file, [mutator]).map(
-    (mutation) => applyMutation(source, mutation).split("\n")[mutation.row - 1]!,
-  );
+  return findMutations(file, [mutator]).map((mutation) => {
+    const lines = applyMutation(source, mutation).split("\n").slice(mutation.row - 1, mutation.endRow);
+    return lines.filter((line) => line.trim() !== "").join("\n");
+  });
 }
 
 /** A mutant for tests of the reports, `IF a > b.` with another operator. */
@@ -108,10 +109,11 @@ export function mutant(values: Partial<MutantResult> & Pick<MutantResult, "statu
     file: `src/${className}.clas.abap`,
     row: 1,
     column: 10,
+    endRow: values.row ?? 1,
     original: ">",
     replacement: ">=",
-    lineBefore: "    IF a > b.",
-    lineAfter: "    IF a >= b.",
+    before: "IF a > b.",
+    after: "IF a >= b.",
     ...values,
   };
 }

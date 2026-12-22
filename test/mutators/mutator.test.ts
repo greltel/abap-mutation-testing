@@ -5,7 +5,7 @@ import { comparisonBoundary } from "../../src/mutators/comparison_boundary.ts";
 import { applyMutation, findMutations } from "../../src/mutators/mutator.ts";
 import { mutatedLines, parse, parseClass } from "../helpers.ts";
 
-const mutation = { mutator: "test", row: 2, column: 6, original: ">=", replacement: ">" };
+const mutation = { row: 2, column: 6, original: ">=", replacement: ">" };
 
 test("applyMutation changes only the given place", () => {
   assert.equal(applyMutation("IF a >= b.\nIF c >= d.\n", mutation), "IF a >= b.\nIF c > d.\n");
@@ -29,12 +29,12 @@ test("a token that comes from a macro is left alone", () => {
 });
 
 test("only method bodies are mutated, not the definition of the class", () => {
-  const { file } = parseClass("    METHODS run IMPORTING flag TYPE abap_bool DEFAULT abap_true.", ["CHECK flag = abap_false."]);
+  const { file } = parseClass("    METHODS run IMPORTING flag TYPE abap_bool DEFAULT abap_true.", ["x = abap_false."]);
   assert.deepEqual(
-    findMutations(file, allMutators).map(({ row, original, replacement }) => ({ row, original, replacement })),
+    findMutations(file, allMutators).map(({ row, before, after }) => ({ row, before, after })),
     [
-      { row: 7, original: "=", replacement: "<>" },
-      { row: 7, original: "abap_false", replacement: "abap_true" },
+      { row: 7, before: "x = abap_false.", after: "x = abap_true." },
+      { row: 7, before: "x = abap_false.", after: "(statement removed)" },
     ],
   );
 });

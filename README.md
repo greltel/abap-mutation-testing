@@ -40,7 +40,7 @@ The summary page of the run shows every class with its color, and the changes th
 
 | | Class | Score | Detected | Survived |
 | --- | --- | --- | --- | --- |
-| 🟡 | `zcl_discount` | 75% | 3/4 | 1 |
+| 🟡 | `zcl_discount` | 83% | 5/6 | 1 |
 
 🟢 all changes noticed &nbsp; 🟡 some not noticed &nbsp; 🔴 none noticed
 
@@ -77,6 +77,8 @@ If your tests need a step before `abap_transpile`, put the same step before this
 | Comparison negation | `=` to `<>`, `>` to `<=` |
 | Logical | `AND` to `OR` |
 | Boolean | `abap_true` to `abap_false` |
+| Arithmetic | `+` to `-`, `*` to `/`, `DIV` to `MOD` |
+| Statement removal | takes out an assignment, a method call or a change to a table |
 
 It mutates the methods of global classes and of their local classes, also inside ABAP SQL.
 Test classes, programs and function groups are left alone.
@@ -92,7 +94,8 @@ Not every survivor is a missing test. Some changes make no difference to the res
 length. There is no way to mark these yet, so a threshold of 100 is rarely useful.
 
 Every mutant runs all unit tests, with one mutant on each processor core at the same time.
-A pull request is faster than a manual run, because only its changes are mutated.
+A pull request is fast, because only its changes are mutated. A manual run of a large repository can take long: count on
+about one mutant for every two to four lines of code in methods.
 
 ## On your own machine
 

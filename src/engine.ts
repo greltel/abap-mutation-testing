@@ -17,9 +17,6 @@ export interface MutantResult extends Mutation {
   className: string;
   /** Relative to the project folder, with forward slashes. */
   file: string;
-  /** The whole line, before and after the mutation. */
-  lineBefore: string;
-  lineAfter: string;
   status: MutantStatus;
 }
 
@@ -155,8 +152,12 @@ function changedRows(file: SourceFile, changes: Changes | undefined): ReadonlySe
 function findMutants(transpiler: ProjectTranspiler, file: SourceFile, changes: Changes | undefined): Mutant[] {
   const rows = changedRows(file, changes);
   return findMutations(transpiler.parsedFile(file.filename), allMutators)
-    .filter((mutation) => rows === "all" || rows?.has(mutation.row))
+    .filter((mutation) => rows === "all" || touches(mutation, rows))
     .map((mutation) => ({ file, mutation }));
+}
+
+function touches({ row, endRow }: Mutation, rows: ReadonlySet<number> | undefined): boolean {
+  return rows !== undefined && [...rows].some((changed) => changed >= row && changed <= endRow);
 }
 
 /** Creates the work folder with a .gitignore in it, so the project does not need one for it. */
@@ -200,18 +201,14 @@ async function testMutant(
   { file, mutation }: Mutant,
   timeout: number,
 ): Promise<MutantResult> {
-  const source = applyMutation(file.source, mutation);
-  const lineOf = (text: string) => text.split("\n")[mutation.row - 1]!.trimEnd();
   const result = (status: MutantStatus): MutantResult => ({
     ...mutation,
     className: classNameOf(file),
     file: path.relative(projectFolder, file.path).replaceAll("\\", "/"),
-    lineBefore: lineOf(file.source),
-    lineAfter: lineOf(source),
     status,
   });
 
-  const transpiled = transpiler.transpileWith(file.filename, source);
+  const transpiled = transpiler.transpileWith(file.filename, applyMutation(file.source, mutation));
   if (!transpiled.valid) {
     return result("compile error");
   }
