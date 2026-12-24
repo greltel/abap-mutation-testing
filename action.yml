@@ -12,6 +12,9 @@ inputs:
   since:
     description: Check only lines changed since this branch, tag or commit. By default a pull request is compared with its target branch, and any other event checks everything.
     required: false
+  exclude:
+    description: Classes that are not checked, one name per line, for example *_demo. The * stands for any characters. Their unit tests still run.
+    required: false
   config:
     description: Configuration of abap_transpile, by default abap_transpile.json
     required: false
@@ -43,5 +46,6 @@ runs:
       env:
         INPUT_THRESHOLD: ${{ inputs.threshold }}
         INPUT_SINCE: ${{ inputs.since }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
         INPUT_CONFIG: ${{ inputs.config }}
       run: node "$GITHUB_ACTION_PATH/src/action.ts"

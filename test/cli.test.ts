@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
-import { commitAll, copyOfFixture, git, temporaryFolder } from "./helpers.ts";
+import { commitAll, copyOfFixture, DEMO_CLASS, git, temporaryFolder, writeFiles } from "./helpers.ts";
 
 const CLI = path.resolve(import.meta.dirname, "..", "src", "cli.ts");
 
@@ -55,6 +55,24 @@ test("--config chooses another configuration", (t) => {
   assert.match(cli(temporaryFolder(t), "--config", "test/other.json").stderr, /other\.json not found/);
 });
 
+test("--exclude can be repeated, and excluding every class is not a problem", (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  writeFiles(folder, DEMO_CLASS);
+  const result = cli(folder, "--exclude", "*_demo", "--exclude", "zcl_discount", "--threshold", "100");
+  assert.equal(result.stderr, "");
+  assert.match(
+    result.stdout,
+    /^⚪ Nothing to check: [^\n]*\nNot checked, because of the setting exclude: zcl_discount, zcl_discount_demo\n$/,
+  );
+  assert.equal(result.status, 0);
+});
+
+test("--exclude without a matching class is a problem", (t) => {
+  const result = cli(copyOfFixture(t, "discount-gap"), "--exclude", "zcl_discount", "--exclude", "*_dmeo");
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /^exclude: no class of the project matches "\*_dmeo"\.\n[^\n]*\n$/);
+});
+
 test("problems give a readable message and exit code 2", (t) => {
   const folder = temporaryFolder(t);
   const problems: [args: string[], message: RegExp][] = [
@@ -74,5 +92,5 @@ test("problems give a readable message and exit code 2", (t) => {
 test("--help explains the options", () => {
   const result = cli("--help");
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /--threshold[^]*--since[^]*--config/);
+  assert.match(result.stdout, /--threshold[^]*--since[^]*--exclude[^]*--config/);
 });

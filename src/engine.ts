@@ -35,6 +35,8 @@ export interface MutationReport {
   onlyChanges: boolean;
   /** Classes that abap_transpile.json leaves out, of all classes or of the changed ones. */
   leftOut: string[];
+  /** Classes that are not mutated because of the option exclude, of all classes or of the changed ones. */
+  excluded: string[];
   /** Mutated classes without a test class of their own. */
   withoutTestClass: string[];
 }
@@ -51,6 +53,8 @@ export interface EngineOptions {
   configFile?: string | undefined;
   /** Mutate only what changed, by default everything. */
   changes?: Changes | undefined;
+  /** Names of global classes that are not mutated, * stands for any characters. Their unit tests still run. */
+  exclude?: readonly string[] | undefined;
   /** Where fetched libraries are kept, by default inside the work folder. */
   cacheFolder?: string | undefined;
   /** By default all of them. */
@@ -79,15 +83,20 @@ export async function runMutationTesting(folder: string, options: EngineOptions 
   const projectFolder = fs.realpathSync(folder);
   const config = readConfig(projectFolder, options.configFile);
   const files = readProjectFiles(projectFolder, config);
+  // Of the whole project, because most pull requests do not change an excluded class
+  const allClasses = [...files.filter(isMutable).map(classNameOf), ...classesLeftOut(projectFolder, config, undefined)];
+  const excluded = matchingClasses(options.exclude ?? [], allClasses);
+  const inScope = files.filter((file) => isMutable(file) && changedRows(file, options.changes) !== undefined);
   const nothing: MutationReport = {
     tests: 0,
     mutants: [],
     stable: true,
     onlyChanges: options.changes !== undefined,
     leftOut: classesLeftOut(projectFolder, config, options.changes),
+    excluded: [...new Set(inScope.map(classNameOf))].filter((name) => excluded.has(name)),
     withoutTestClass: [],
   };
-  const candidates = files.filter((file) => isMutable(file) && changedRows(file, options.changes) !== undefined);
+  const candidates = inScope.filter((file) => !excluded.has(classNameOf(file)));
   if (candidates.length === 0) {
     return nothing;
   }
@@ -187,6 +196,24 @@ function classesLeftOut(projectFolder: string, config: ProjectConfig, changes: C
   const classes = files.filter(({ filename }) => /\.clas\.abap$/i.test(filename)).map(classNameOf);
   const changed = new Set(files.filter((file) => changes?.has(file.path)).map(classNameOf));
   return classes.filter((name) => changes === undefined || changed.has(name));
+}
+
+/** The classes that match a pattern of the option exclude. A pattern without any class is most likely a typo. */
+function matchingClasses(patterns: readonly string[], classes: readonly string[]): ReadonlySet<string> {
+  const names = patterns.map((pattern) => pattern.trim()).filter((pattern) => pattern !== "");
+  return new Set(
+    names.flatMap((pattern) => {
+      const regex = new RegExp(`^${pattern.replace(/[^\w*]/g, "\\$&").replace(/\*+/g, ".*")}$`, "i");
+      const matches = classes.filter((name) => regex.test(name));
+      if (matches.length === 0) {
+        throw new UserError(
+          `exclude: no class of the project matches "${pattern}".\n` +
+            "Each entry is the name of one global class, * stands for any characters.",
+        );
+      }
+      return matches;
+    }),
+  );
 }
 
 /** The rows of a file that may be mutated, or undefined if it did not change. */

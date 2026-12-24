@@ -53,7 +53,7 @@ export function thresholdText(score: Score, threshold: number | undefined): stri
 
 /** What the score says nothing about. */
 export function scopeTexts(
-  { mutants, onlyChanges, leftOut }: MutationReport,
+  { mutants, onlyChanges, leftOut, excluded }: MutationReport,
   format: (name: string) => string = (name) => name,
 ): string[] {
   const texts: string[] = [];
@@ -62,12 +62,15 @@ export function scopeTexts(
   } else if (onlyChanges) {
     texts.push("Only changed code was checked, and classes whose tests changed. The score says nothing about the rest.");
   }
-  if (leftOut.length > 0) {
-    const names = leftOut.slice(0, MAXIMUM_NAMES).map(format).join(", ");
-    const more = leftOut.length > MAXIMUM_NAMES ? ` and ${leftOut.length - MAXIMUM_NAMES} more` : "";
-    const what = onlyChanges ? "Changed, but not checked" : "Not checked";
-    texts.push(`${what}, because left out in ${format("abap_transpile.json")}: ${names}${more}`);
-  }
+  const notChecked = (classes: readonly string[], reason: string) => {
+    if (classes.length > 0) {
+      const names = classes.slice(0, MAXIMUM_NAMES).map(format).join(", ");
+      const more = classes.length > MAXIMUM_NAMES ? ` and ${classes.length - MAXIMUM_NAMES} more` : "";
+      texts.push(`${onlyChanges ? "Changed, but not checked" : "Not checked"}, because ${reason}: ${names}${more}`);
+    }
+  };
+  notChecked(leftOut, `left out in ${format("abap_transpile.json")}`);
+  notChecked(excluded, `of the setting ${format("exclude")}`);
   return texts;
 }
 
