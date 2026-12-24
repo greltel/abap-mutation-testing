@@ -124,20 +124,19 @@ about one change for every two to four lines of code in methods.
 
 ## On your own machine
 
-It is not on npm yet. Needs Node 22.18 or newer.
+Needs Node 22.18 or newer. In the folder of your repository:
 
 ```sh
-git clone https://github.com/greltel/abap-mutation-testing
-cd abap-mutation-testing
-npm ci
-node src/cli.ts ../my-abap-repo
+npx abap-mutation
 ```
 
-`node src/cli.ts --help` shows the options. It writes only into `.abap-mutation` in your repository, a folder that git ignores.
+`npx abap-mutation --help` shows the options. It writes only into `.abap-mutation` in your repository, a folder that git ignores.
 
 ## Development
 
 ```sh
+npm ci
+node src/cli.ts ../my-abap-repo   # run it without a build
 npm run check     # type-check, build and test
 npm run compare   # every mutant of a fixture once more with the official abap_transpile
 ```

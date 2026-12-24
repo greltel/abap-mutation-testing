@@ -1,8 +1,14 @@
 {
   "name": "abap-mutation",
-  "version": "0.0.0",
-  "private": true,
+  "version": "1.1.1",
   "description": "Mutation testing for ABAP Unit, off-stack",
+  "keywords": [
+    "abap",
+    "abap-unit",
+    "abaplint",
+    "mutation-testing",
+    "sap"
+  ],
   "license": "MIT",
   "author": "George Drakos",
   "repository": {
@@ -22,6 +28,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --project tsconfig.build.json",
+    "prepack": "npm run build",
     "test": "node --test \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm run build && npm test",
     "compare": "node test/official/compare.ts test/fixtures/known-answers"
