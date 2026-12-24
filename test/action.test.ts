@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { commitAll, copyOfFixture, git, temporaryFolder } from "./helpers.ts";
+import { commitAll, copyOfFixture, DEMO_CLASS, git, temporaryFolder, writeFiles } from "./helpers.ts";
 
 const ACTION = path.resolve(import.meta.dirname, "..", "src", "action.ts");
 const CLASS_FILE = "src/zcl_discount.clas.abap";
@@ -17,7 +17,8 @@ function action(t: TestContext, folder: string, env: Record<string, string>) {
     encoding: "utf8",
     env: {
       ...{ PATH, HOME, SystemRoot },
-      ...{ INPUT_CONFIG: "", INPUT_SINCE: "", INPUT_THRESHOLD: "", GITHUB_BASE_REF: "", GITHUB_STEP_SUMMARY: summaryFile },
+      ...{ INPUT_CONFIG: "", INPUT_EXCLUDE: "", INPUT_SINCE: "", INPUT_THRESHOLD: "" },
+      ...{ GITHUB_BASE_REF: "", GITHUB_STEP_SUMMARY: summaryFile },
       ...{ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "me/repo", GITHUB_SHA: "abc" },
       ...env,
     },
@@ -25,9 +26,13 @@ function action(t: TestContext, folder: string, env: Record<string, string>) {
   return { status, output: stdout + stderr, summary: fs.existsSync(summaryFile) ? fs.readFileSync(summaryFile, "utf8") : "" };
 }
 
-/** A checkout of a pull request that changes the given text, with only one commit as actions/checkout leaves it. */
-function pullRequest(t: TestContext, before: string, after: string) {
+/**
+ * A checkout of a pull request that changes the given text, with only one commit as actions/checkout leaves it.
+ * More files can be in the repository, the pull request does not change them.
+ */
+function pullRequest(t: TestContext, before: string, after: string, files: Record<string, string> = {}) {
   const server = copyOfFixture(t, "discount-gap");
+  writeFiles(server, files);
   const file = path.join(server, CLASS_FILE);
   const source = fs.readFileSync(file, "utf8");
   fs.writeFileSync(file, source.replace(after, before));
@@ -73,6 +78,22 @@ test("a pull request without a mutant succeeds", (t) => {
   const result = action(t, folder, { ...env, INPUT_THRESHOLD: "100" });
   assert.equal(result.status, 0, result.output);
   assert.match(result.summary, /no changed ABAP code/);
+});
+
+test("a pull request that does not change an excluded class works as before", (t) => {
+  const { folder, env } = pullRequest(t, "amount >= 200.", "amount >= 100.", DEMO_CLASS);
+  // As GitHub passes on a block with | in the workflow file
+  const result = action(t, folder, { ...env, INPUT_EXCLUDE: "*_demo\n" });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /^## 🟢 Mutation score: 100%\n[^]*noticed 2 and missed 0/);
+  assert.doesNotMatch(result.output + result.summary, /exclude/);
+});
+
+test("a pull request that changes only an excluded class has nothing to check", (t) => {
+  const { folder, env } = pullRequest(t, "amount >= 200.", "amount >= 100.");
+  const result = action(t, folder, { ...env, INPUT_EXCLUDE: "zcl_discount", INPUT_THRESHOLD: "100" });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /no changed ABAP code[^\n]*\n\nChanged, but not checked, because of the setting `exclude`: `zcl_discount`\n/);
 });
 
 test("any other event mutates everything, since limits it", (t) => {

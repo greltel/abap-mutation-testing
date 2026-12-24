@@ -12,6 +12,7 @@ The folder is the root of a repository whose ABAP Unit tests run off-stack, by d
 Options:
   --threshold <n>   Exit with code 1 if the score is below n percent
   --since <ref>     Check only lines changed since this branch, tag or commit
+  --exclude <name>  Do not check this class, for example '*_demo'. Can be repeated
   --config <file>   Configuration of abap_transpile, by default abap_transpile.json
   --help            Show this text
 
@@ -28,6 +29,7 @@ function readArguments(args: string[]): RunOptions {
     projectFolder,
     configFile: values.config,
     baseCommit: values.since === undefined ? undefined : mergeBase(projectFolder, values.since),
+    exclude: values.exclude,
     threshold: values.threshold === undefined ? undefined : parseThreshold(values.threshold),
   };
 }
@@ -37,7 +39,12 @@ function parse(args: string[]) {
     return parseArgs({
       args,
       allowPositionals: true,
-      options: { threshold: { type: "string" }, since: { type: "string" }, config: { type: "string" } },
+      options: {
+        threshold: { type: "string" },
+        since: { type: "string" },
+        exclude: { type: "string", multiple: true },
+        config: { type: "string" },
+      },
     });
   } catch (error) {
     throw new UserError(`${(error as Error).message}\n\n${HELP}`);

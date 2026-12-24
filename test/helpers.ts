@@ -49,6 +49,57 @@ export function copyOfFixture(t: TestContext, name: string, settings: object = {
   return folder;
 }
 
+/**
+ * A class for the discount fixtures with mutants in its global class and in both kinds of local classes.
+ * Its own test is the only one that notices the mutant that survives in discount-gap.
+ */
+export const DEMO_CLASS: Record<string, string> = {
+  "src/zcl_discount_demo.clas.abap": [
+    "CLASS zcl_discount_demo DEFINITION PUBLIC.",
+    "  PUBLIC SECTION.",
+    "    METHODS run RETURNING VALUE(result) TYPE i.",
+    "ENDCLASS.",
+    "CLASS zcl_discount_demo IMPLEMENTATION.",
+    "  METHOD run.",
+    "    result = NEW zcl_discount( )->percent( lcl_order=>amount( ) ).",
+    "  ENDMETHOD.",
+    "ENDCLASS.",
+  ].join("\n"),
+  "src/zcl_discount_demo.clas.locals_def.abap": [
+    "CLASS lcl_price DEFINITION.",
+    "  PUBLIC SECTION.",
+    "    CLASS-METHODS single RETURNING VALUE(result) TYPE i.",
+    "ENDCLASS.",
+    "CLASS lcl_price IMPLEMENTATION.",
+    "  METHOD single.",
+    "    result = 50.",
+    "  ENDMETHOD.",
+    "ENDCLASS.",
+  ].join("\n"),
+  "src/zcl_discount_demo.clas.locals_imp.abap": [
+    "CLASS lcl_order DEFINITION.",
+    "  PUBLIC SECTION.",
+    "    CLASS-METHODS amount RETURNING VALUE(result) TYPE i.",
+    "ENDCLASS.",
+    "CLASS lcl_order IMPLEMENTATION.",
+    "  METHOD amount.",
+    "    result = 2 * lcl_price=>single( ).",
+    "  ENDMETHOD.",
+    "ENDCLASS.",
+  ].join("\n"),
+  "src/zcl_discount_demo.clas.testclasses.abap": [
+    "CLASS ltcl_demo DEFINITION FINAL FOR TESTING DURATION SHORT RISK LEVEL HARMLESS.",
+    "  PRIVATE SECTION.",
+    "    METHODS order_of_100 FOR TESTING.",
+    "ENDCLASS.",
+    "CLASS ltcl_demo IMPLEMENTATION.",
+    "  METHOD order_of_100.",
+    "    cl_abap_unit_assert=>assert_equals( act = NEW zcl_discount_demo( )->run( ) exp = 10 ).",
+    "  ENDMETHOD.",
+    "ENDCLASS.",
+  ].join("\n"),
+};
+
 /** Runs git with a fixed author, and independent of the configuration of the machine. */
 export function git(folder: string, ...args: string[]): string {
   const config = ["user.name=test", "user.email=test@example.com", "commit.gpgsign=false", "init.defaultBranch=main"];
@@ -121,5 +172,5 @@ export function mutant(values: Partial<MutantResult> & Pick<MutantResult, "statu
 
 /** A report about the whole project, unless the values say something else. */
 export function report(mutants: MutantResult[], values: Partial<MutationReport> = {}): MutationReport {
-  return { tests: 3, mutants, stable: true, onlyChanges: false, leftOut: [], withoutTestClass: [], ...values };
+  return { tests: 3, mutants, stable: true, onlyChanges: false, leftOut: [], excluded: [], withoutTestClass: [], ...values };
 }

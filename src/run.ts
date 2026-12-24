@@ -12,6 +12,8 @@ export interface RunOptions {
   configFile?: string | undefined;
   /** Mutate only what changed since this commit. */
   baseCommit?: string | undefined;
+  /** Names of classes that are not mutated, * stands for any characters. */
+  exclude?: readonly string[] | undefined;
   /** 0 to 100 */
   threshold?: number | undefined;
 }
@@ -33,11 +35,12 @@ export const EXIT_ERROR = 2;
 /** Runs mutation testing, reports it and returns the exit code. The callback may throw a UserError. */
 export async function run(readOptions: () => RunOptions, pages?: GitHubPages): Promise<number> {
   try {
-    const { projectFolder, configFile, baseCommit, threshold } = readOptions();
+    const { projectFolder, configFile, baseCommit, exclude, threshold } = readOptions();
     let progress: Progress | undefined;
     const report = await runMutationTesting(projectFolder, {
       configFile,
       changes: baseCommit === undefined ? undefined : changesSince(projectFolder, baseCommit),
+      exclude,
       onBaseline: (baseline) => {
         console.log(baselineText(baseline));
         progress = new Progress(baseline);

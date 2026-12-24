@@ -74,13 +74,26 @@ All of them are optional.
 |---|---|---|
 | `threshold` | Fail below this score, 0 to 100 | The job never fails because of the score |
 | `since` | Check only lines changed since this branch, tag or commit. Needs `fetch-depth: 0` for `actions/checkout` | The target branch in a pull request, otherwise everything |
+| `exclude` | Classes that are not checked, one name per line. `*` stands for any characters | None |
 | `config` | Configuration of `abap_transpile` | `abap_transpile.json` |
 
 ```yaml
       - uses: greltel/abap-mutation-testing@v1
         with:
           threshold: 80
+          exclude: |
+            *_demo
+            *_benchmark
 ```
+
+`exclude` leaves the code of a class and of its local classes alone, so it does not count in the score. The unit tests of the
+class still run, and the report names every class that was left out this way. A name that matches no class stops the run with a
+message, so you notice a typo.
+
+Use it only for demo, sample and benchmark classes, not for classes that just have no tests. The report is there to show you
+those.
+
+A name on the same line needs quotes, `exclude: '*_demo'`, because in YAML a `*` at the start means an alias.
 
 If your tests need a step before `abap_transpile`, put the same step before this one.
 

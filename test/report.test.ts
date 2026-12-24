@@ -178,6 +178,20 @@ test("both reports say what the score is not about", () => {
   assert.doesNotMatch(consoleReport(report(MUTANTS), undefined), /[Nn]ot checked|Only changed/);
 });
 
+test("both reports name the excluded classes, apart from those that abap_transpile.json leaves out", () => {
+  const all = report(MUTANTS, { leftOut: ["zbp_a"], excluded: ["zcl_a_demo", "zcl_b_demo"] });
+  assert.match(
+    markdownSummary(all, undefined, noLink),
+    /\nNot checked, because left out in `abap_transpile\.json`: `zbp_a`\n\nNot checked, because of the setting `exclude`: `zcl_a_demo`, `zcl_b_demo`\n/,
+  );
+  assert.match(
+    consoleReport(all, undefined),
+    /\nNot checked, because left out in abap_transpile\.json: zbp_a\nNot checked, because of the setting exclude: zcl_a_demo, zcl_b_demo\n/,
+  );
+  const changes = report(MUTANTS, { excluded: ["zcl_a_demo"], onlyChanges: true });
+  assert.match(consoleReport(changes, undefined), /\nChanged, but not checked, because of the setting exclude: zcl_a_demo\n/);
+});
+
 test("unstable unit tests are pointed out next to the result", () => {
   const unstable = report([MUTANTS[0]!], { stable: false });
   assert.match(consoleReport(unstable, undefined), /--- Result\n🟢 100%[^\n]*\n⚠️ The unit tests failed when they ran again/);

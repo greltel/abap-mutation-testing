@@ -5,9 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Changes } from "../src/diff.ts";
 import { type EngineOptions, runMutationTesting, WORK_FOLDER } from "../src/engine.ts";
+import { UserError } from "../src/errors.ts";
 import type { Mutator } from "../src/mutators/mutator.ts";
 import { scoreOf } from "../src/score.ts";
-import { copyOfFixture, fixture, LIBRARY_CACHE, writeFiles } from "./helpers.ts";
+import { copyOfFixture, DEMO_CLASS, fixture, LIBRARY_CACHE, writeFiles } from "./helpers.ts";
 
 const CLASS_FILE = "src/zcl_discount.clas.abap";
 const TEST_FILE = "src/zcl_discount.clas.testclasses.abap";
@@ -255,6 +256,80 @@ test("the report knows what was left out, and which classes have no test class",
   assert.equal(changed.onlyChanges, true);
   assert.deepEqual(changed.mutants, []);
   assert.deepEqual(changed.leftOut, ["zcl_changed"]);
+});
+
+test("an excluded class is not mutated, nor its local classes, but its tests still run", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  writeFiles(folder, DEMO_CLASS);
+  const mutatedFiles = (mutants: readonly { file: string }[]) => [...new Set(mutants.map(({ file }) => path.basename(file)))];
+
+  // Nothing is excluded because of its name alone
+  const without = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE });
+  assert.deepEqual(without.excluded, []);
+  assert.deepEqual(mutatedFiles(without.mutants), [
+    "zcl_discount.clas.abap",
+    "zcl_discount_demo.clas.abap",
+    "zcl_discount_demo.clas.locals_def.abap",
+    "zcl_discount_demo.clas.locals_imp.abap",
+  ]);
+
+  const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, exclude: ["*_demo"] });
+  assert.deepEqual(report.excluded, ["zcl_discount_demo"]);
+  assert.deepEqual(mutatedFiles(report.mutants), ["zcl_discount.clas.abap"]);
+  // 3 tests of zcl_discount and 1 of the demo class. Only that one notices the mutant that survives otherwise
+  assert.equal(report.tests, 4);
+  assert.equal(report.mutants.length, 6);
+  assert.equal(scoreOf(report.mutants).share, 1);
+});
+
+test("exclude takes whole class names in upper or lower case, with * for any characters", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  for (const name of ["zcl_a_demo", "zcl_a_demo_2", "zcl_b_demo", "zcl_sample_c"]) {
+    const source = `CLASS ${name} DEFINITION PUBLIC.\nENDCLASS.\nCLASS ${name} IMPLEMENTATION.\nENDCLASS.`;
+    writeFiles(folder, { [`src/${name}.clas.abap`]: source });
+  }
+  const excluded = async (...exclude: string[]) =>
+    (await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, mutators: [], exclude })).excluded;
+
+  assert.deepEqual(await excluded("zcl_a_demo"), ["zcl_a_demo"]);
+  assert.deepEqual(await excluded("*_demo"), ["zcl_a_demo", "zcl_b_demo"]);
+  assert.deepEqual(await excluded("ZCL_*_Demo*"), ["zcl_a_demo", "zcl_a_demo_2", "zcl_b_demo"]);
+  assert.deepEqual(await excluded("", "  *_sample_*\r", "   ", "zcl_b*", "*_demo"), ["zcl_a_demo", "zcl_b_demo", "zcl_sample_c"]);
+  assert.deepEqual(await excluded("", " "), []);
+});
+
+test("a pattern of exclude without a class is refused", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  // Part of a name, not a regular expression, a file name, two names in one line
+  for (const pattern of ["zcl_disc", "zcl.discount", "zcl_discount.clas.abap", "zcl_discount, *_demo", "*_demo"]) {
+    await assert.rejects(runFolder(folder, { exclude: ["zcl_discount", pattern] }), (error: Error) => {
+      assert.ok(error instanceof UserError);
+      assert.ok(error.message.includes(`"${pattern}"`), error.message);
+      return true;
+    });
+  }
+});
+
+test("exclude looks at all classes of the project, not only at the changed ones", async (t) => {
+  const folder = fs.realpathSync(copyOfFixture(t, "discount-gap", { exclude_filter: ["zcl_left_out"] }));
+  writeFiles(folder, { ...DEMO_CLASS, "src/zcl_left_out.clas.abap": "" });
+  const run = (exclude: string[], ...changed: string[]) => {
+    const changes: Changes = new Map(changed.map((file) => [path.join(folder, file), "all"]));
+    return runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, mutators: [], changes, exclude });
+  };
+  assert.deepEqual((await run(["*_demo", "zcl_left_out"], CLASS_FILE)).excluded, []);
+  assert.deepEqual((await run(["*_demo"], "src/zcl_discount_demo.clas.locals_imp.abap")).excluded, ["zcl_discount_demo"]);
+  await assert.rejects(run(["*_dmeo"]), /"\*_dmeo"/);
+
+  // What abap_transpile.json leaves out stays there in the report
+  const both = await run(["zcl_*"], CLASS_FILE, "src/zcl_left_out.clas.abap");
+  assert.deepEqual([both.excluded, both.leftOut], [["zcl_discount"], ["zcl_left_out"]]);
+});
+
+test("nothing is left to check if every class is excluded", async (t) => {
+  const folder = copyOfFixture(t, "discount-gap");
+  const report = await runMutationTesting(folder, { cacheFolder: LIBRARY_CACHE, exclude: ["*"] });
+  assert.deepEqual([report.mutants, report.excluded], [[], ["zcl_discount"]]);
 });
 
 test("a mutant that says nothing about the tests does not count", async (t) => {
