@@ -41,7 +41,7 @@
   "devDependencies": {
     "@abaplint/database-sqlite": "2.14.35",
     "@abaplint/transpiler-cli": "2.15.6",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "typescript": "7.1.2"
   }
 }
