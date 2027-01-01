@@ -35,7 +35,7 @@
     "real-repos": "node test/real-repos/check.ts"
   },
   "dependencies": {
-    "@abaplint/core": "2.120.149",
+    "@abaplint/core": "2.120.154",
     "@abaplint/runtime": "2.15.6",
     "@abaplint/transpiler": "2.15.6"
   },
